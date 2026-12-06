@@ -1,0 +1,408 @@
+import {
+  AlertTriangle,
+  Archive,
+  CheckCircle2,
+  Cpu,
+  Download,
+  ExternalLink,
+  RefreshCw,
+  Search,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { api, formatBytes } from "../lib/tauri";
+import type { DriverSuiteSnapshot } from "../types";
+
+interface DriversPageProps {
+  isElevated: boolean;
+}
+
+export function DriversPage({ isElevated }: DriversPageProps) {
+  const [snap, setSnap] = useState<DriverSuiteSnapshot | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [searchingWua, setSearchingWua] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [selectedUpdateIds, setSelectedUpdateIds] = useState<string[]>([]);
+  const [tab, setTab] = useState<"updates" | "devices" | "runtimes">("updates");
+
+  const loadLocal = async () => {
+    setLoading(true);
+    try {
+      const res = await api.scanDrivers(false);
+      setSnap(res);
+    } catch (e) {
+      setStatusMsg(String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadLocal();
+  }, []);
+
+  const handleSearchWua = async () => {
+    setSearchingWua(true);
+    setStatusMsg("Consultando Windows Update Agent (WHQL)... pode levar até 20 segundos.");
+    try {
+      const res = await api.scanDrivers(true);
+      setSnap(res);
+      if (res.wua.status === "ok") {
+        setSelectedUpdateIds(res.wua.updates.map((u) => u.update_id));
+        setStatusMsg(
+          res.wua.updates.length > 0
+            ? `${res.wua.updates.length} atualização(ões) oficial(is) WHQL encontrada(s).`
+            : "Nenhum driver WHQL pendente no Windows Update."
+        );
+      } else {
+        setStatusMsg(`WUA indisponível: ${res.wua.reason}`);
+      }
+    } catch (e) {
+      setStatusMsg(String(e));
+    } finally {
+      setSearchingWua(false);
+    }
+  };
+
+  const handleInstallSelected = async () => {
+    if (!snap || snap.wua.status !== "ok" || selectedUpdateIds.length === 0) return;
+    setInstalling(true);
+    setStatusMsg("Criando Ponto de Restauração, exportando backups .inf e instalando...");
+    try {
+      const matchedInfs = snap.wua.updates
+        .filter((u) => selectedUpdateIds.includes(u.update_id))
+        .map((u) => u.matched_inf_name)
+        .filter((x): x is string => Boolean(x));
+      const res = await api.installWuaDrivers(selectedUpdateIds, matchedInfs);
+      setStatusMsg(
+        `Instalados: ${res.installed_count} | Backups .inf: ${res.backups_exported}${
+          res.reboot_required ? " | REINICIALIZAÇÃO RECOMENDADA" : ""
+        }`
+      );
+      await handleSearchWua();
+    } catch (e) {
+      setStatusMsg(String(e));
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const handleExportDevice = async (idx: number) => {
+    if (!snap) return;
+    const d = snap.devices[idx];
+    try {
+      const m = await api.exportDriverBackup({
+        deviceName: d.name,
+        hardwareId: d.hardware_ids[0] ?? "",
+        infName: d.inf_name,
+        driverVersion: d.driver_version,
+        driverDate: d.driver_date,
+      });
+      setStatusMsg(`Backup salvo em Centro de Resgate: ${m.device_name} (${m.inf_name})`);
+    } catch (e) {
+      setStatusMsg(String(e));
+    }
+  };
+
+  const handleInstallRuntime = async (wingetId: string) => {
+    setStatusMsg(`Executando winget para '${wingetId}' em segundo plano...`);
+    try {
+      const msg = await api.installRuntime(wingetId);
+      setStatusMsg(msg);
+      await loadLocal();
+    } catch (e) {
+      setStatusMsg(String(e));
+    }
+  };
+
+  const filteredDevices = useMemo(() => {
+    if (!snap) return [];
+    const q = query.trim().toLowerCase();
+    if (!q) return snap.devices;
+    return snap.devices.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        d.manufacturer.toLowerCase().includes(q) ||
+        d.class_name.toLowerCase().includes(q) ||
+        d.inf_name.toLowerCase().includes(q)
+    );
+  }, [snap, query]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+        <div>
+          <h2 className="card-title" style={{ fontSize: 17 }}>
+            <Cpu size={18} color="#38bdf8" /> Drivers Oficiais (WHQL) & Game Runtimes
+          </h2>
+          <p className="card-sub">
+            Inventário PnP nativo via SetupAPI + Windows Update Driver Engine + VC++/DirectX/.NET via Winget.
+          </p>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn" onClick={loadLocal} disabled={loading}>
+            <RefreshCw size={14} /> Re-ler PnP Local
+          </button>
+          <button
+            className="btn btn-cyan"
+            onClick={handleSearchWua}
+            disabled={searchingWua}
+          >
+            <Search size={14} />
+            {searchingWua ? "Buscando WHQL..." : "Buscar WHQL Online"}
+          </button>
+        </div>
+      </div>
+
+      {statusMsg && (
+        <div className="toast-banner">
+          <span>{statusMsg}</span>
+          <button className="btn" style={{ padding: "3px 8px" }} onClick={() => setStatusMsg(null)}>
+            OK
+          </button>
+        </div>
+      )}
+
+      {/* GPU Vendor Cards */}
+      {snap && snap.gpu_summaries.length > 0 && (
+        <div className="grid-2">
+          {snap.gpu_summaries.map((g, i) => (
+            <div key={i} className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>{g.adapter_name}</div>
+                <div className="card-sub">
+                  Fabricante: {g.vendor} • Versão: <b>{g.driver_version || "N/D"}</b> • Data: {g.driver_date || "N/D"} • INF: {g.inf_name}
+                </div>
+              </div>
+              <a
+                href={g.official_portal_url}
+                target="_blank"
+                rel="noreferrer"
+                className="btn"
+                style={{ textDecoration: "none" }}
+              >
+                Portal Oficial <ExternalLink size={13} />
+              </a>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Sub-navigation tabs */}
+      <div style={{ display: "flex", gap: 8 }}>
+        <button
+          className={`btn ${tab === "updates" ? "btn-primary" : ""}`}
+          onClick={() => setTab("updates")}
+        >
+          Atualizações WHQL ({snap?.wua.status === "ok" ? snap.wua.updates.length : 0})
+        </button>
+        <button
+          className={`btn ${tab === "devices" ? "btn-primary" : ""}`}
+          onClick={() => setTab("devices")}
+        >
+          Dispositivos PnP ({snap?.total_devices ?? 0})
+        </button>
+        <button
+          className={`btn ${tab === "runtimes" ? "btn-primary" : ""}`}
+          onClick={() => setTab("runtimes")}
+        >
+          Game Runtimes ({snap?.missing_runtimes_count ?? 0} ausentes)
+        </button>
+      </div>
+
+      {tab === "updates" && snap && (
+        <div className="card">
+          {snap.wua.status === "unavailable" ? (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <span className="card-sub">{snap.wua.reason}</span>
+              <button className="btn btn-cyan" onClick={handleSearchWua} disabled={searchingWua}>
+                Consultar Agora
+              </button>
+            </div>
+          ) : snap.wua.updates.length === 0 ? (
+            <div className="pill green">
+              <CheckCircle2 size={14} /> Todos os drivers disponíveis via Windows Update WHQL estão em dia.
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="card-sub">
+                  Antes de instalar, o SystemPulse cria Ponto de Restauração e exporta o `.inf` atual.
+                </span>
+                <button
+                  className="btn btn-primary"
+                  disabled={!isElevated || installing || selectedUpdateIds.length === 0}
+                  onClick={handleInstallSelected}
+                >
+                  <Download size={14} />
+                  {installing
+                    ? "Instalando..."
+                    : isElevated
+                      ? `Instalar Selecionados (${selectedUpdateIds.length})`
+                      : "Requer Admin para Instalar"}
+                </button>
+              </div>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Sel.</th>
+                    <th>Driver WHQL</th>
+                    <th>Dispositivo Local</th>
+                    <th>Fabricante / Classe</th>
+                    <th>Data</th>
+                    <th>Tamanho</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {snap.wua.updates.map((u) => {
+                    const checked = selectedUpdateIds.includes(u.update_id);
+                    return (
+                      <tr key={u.update_id}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setSelectedUpdateIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, u.update_id]
+                                  : prev.filter((id) => id !== u.update_id)
+                              );
+                            }}
+                          />
+                        </td>
+                        <td style={{ fontWeight: 600 }}>{u.title}</td>
+                        <td>{u.matched_device_name ?? u.driver_model}</td>
+                        <td className="card-sub">
+                          {u.driver_manufacturer} • {u.driver_class}
+                        </td>
+                        <td>{u.driver_ver_date || "-"}</td>
+                        <td>{formatBytes(u.max_download_bytes)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "devices" && snap && (
+        <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+            <input
+              className="input"
+              style={{ width: 320 }}
+              placeholder="Filtrar por dispositivo, classe, fabricante ou .inf..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <span className="card-sub">
+              Mostrando {filteredDevices.length} de {snap.total_devices} dispositivos PnP
+            </span>
+          </div>
+          <div style={{ maxHeight: 420, overflowY: "auto" }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Status</th>
+                  <th>Dispositivo</th>
+                  <th>Classe</th>
+                  <th>Versão / Data</th>
+                  <th>INF</th>
+                  <th>Backup</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredDevices.map((d, idx) => (
+                  <tr key={d.id}>
+                    <td>
+                      {d.status === "problem" ? (
+                        <span className="pill red">
+                          <AlertTriangle size={12} /> Erro {d.problem_code}
+                        </span>
+                      ) : d.status === "generic_inbox" ? (
+                        <span className="pill amber">Genérico</span>
+                      ) : (
+                        <span className="pill green">OK</span>
+                      )}
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{d.name}</div>
+                      <div className="card-sub">{d.provider_name || d.manufacturer}</div>
+                    </td>
+                    <td>{d.class_name}</td>
+                    <td className="card-sub">
+                      {d.driver_version || "-"} <br /> {d.driver_date || ""}
+                    </td>
+                    <td>
+                      <span className={`pill ${d.is_oem_inf ? "sky" : "muted"}`}>
+                        {d.inf_name || "-"}
+                      </span>
+                    </td>
+                    <td>
+                      {d.is_oem_inf ? (
+                        <button
+                          className="btn"
+                          style={{ padding: "4px 8px", fontSize: 11.5 }}
+                          onClick={() => handleExportDevice(idx)}
+                        >
+                          <Archive size={12} /> Exportar .INF
+                        </button>
+                      ) : (
+                        <span className="card-sub">In-box MS</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === "runtimes" && snap && (
+        <div className="card">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Componente Gamer</th>
+                <th>Status</th>
+                <th>Versão</th>
+                <th>Finalidade</th>
+                <th>Ação</th>
+              </tr>
+            </thead>
+            <tbody>
+              {snap.runtimes.map((rt) => (
+                <tr key={rt.id}>
+                  <td style={{ fontWeight: 600 }}>{rt.name}</td>
+                  <td>
+                    {rt.installed ? (
+                      <span className="pill green">Instalado</span>
+                    ) : (
+                      <span className="pill red">Ausente</span>
+                    )}
+                  </td>
+                  <td className="card-sub">{rt.version ?? "Não detectado"}</td>
+                  <td className="card-sub">{rt.description}</td>
+                  <td>
+                    <button
+                      className={`btn ${rt.installed ? "" : "btn-primary"}`}
+                      style={{ padding: "5px 10px" }}
+                      onClick={() => handleInstallRuntime(rt.winget_id)}
+                    >
+                      {rt.installed ? "Verificar/Atualizar" : "Instalar via Winget"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

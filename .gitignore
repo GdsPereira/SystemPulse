@@ -1,0 +1,18 @@
+# Node / Frontend
+/node_modules
+/dist
+/dist-release
+
+# Rust / Tauri
+/src-tauri/target
+/target
+**/*.rs.bk
+Cargo.lock
+
+# Binários portáteis e relatórios
+/SystemPulse.exe
+self_test_report.json
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,10 @@
+[package]
+name = "pulse-common"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+tokio.workspace = true
+dirs.workspace = true
+windows.workspace = true

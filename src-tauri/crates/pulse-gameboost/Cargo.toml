@@ -1,0 +1,14 @@
+[package]
+name = "pulse-gameboost"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pulse-common = { path = "../pulse-common" }
+pulse-safety = { path = "../pulse-safety" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+sysinfo.workspace = true
+chrono.workspace = true
+windows.workspace = true

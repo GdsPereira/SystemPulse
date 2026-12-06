@@ -1,0 +1,78 @@
+name: Build & Sign SystemPulse (Windows x64)
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust (MSVC x64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+          cache-on-failure: true
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Typecheck & Build Frontend
+        run: npm run build
+
+      - name: Run Rust Workspace Tests
+        run: cargo test --workspace --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Standalone Release Executable
+        run: npx tauri build --no-bundle
+
+      - name: Stage & Smoke-Test SystemPulse.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-out | Out-Null
+          Copy-Item "src-tauri/target/release/systempulse.exe" "release-out/SystemPulse.exe"
+          $exePath = (Resolve-Path "release-out/SystemPulse.exe").Path
+          $proc = Start-Process -FilePath $exePath -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) {
+            Write-Error "SystemPulse.exe --self-test exited with code $($proc.ExitCode)"
+            exit $proc.ExitCode
+          }
+          if (-not (Test-Path "release-out/self_test_report.json")) {
+            Write-Error "self_test_report.json was not generated!"
+            exit 1
+          }
+          Get-Content "release-out/self_test_report.json"
+
+      - name: Generate SHA-256 Checksum
+        shell: pwsh
+        run: |
+          (Get-FileHash "release-out/SystemPulse.exe" -Algorithm SHA256).Hash + "  SystemPulse.exe" | Out-File -Encoding utf8 "release-out/SHA256SUMS.txt"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SystemPulse-Windows-x64
+          path: |
+            release-out/SystemPulse.exe
+            release-out/SHA256SUMS.txt
+            release-out/self_test_report.json

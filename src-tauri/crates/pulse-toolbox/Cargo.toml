@@ -1,0 +1,11 @@
+[package]
+name = "pulse-toolbox"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pulse-common = { path = "../pulse-common" }
+serde.workspace = true
+tokio.workspace = true
+dirs.workspace = true
+windows.workspace = true

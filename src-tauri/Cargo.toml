@@ -1,0 +1,77 @@
+[workspace]
+resolver = "2"
+members = [
+    ".",
+    "crates/pulse-common",
+    "crates/pulse-safety",
+    "crates/pulse-gameboost",
+    "crates/pulse-cleaner",
+    "crates/pulse-drivers",
+    "crates/pulse-tuner",
+    "crates/pulse-toolbox",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["SystemPulse"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "process", "io-util"] }
+sysinfo = "0.32"
+dirs = "5"
+chrono = { version = "0.4", features = ["serde"] }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Console",
+    "Win32_System_Registry",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Storage_FileSystem",
+] }
+
+[package]
+name = "systempulse"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "SystemPulse — Suíte de Otimização, Limpeza, Drivers e GamePulse Integrado"
+
+[lib]
+name = "systempulse_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+sysinfo.workspace = true
+chrono.workspace = true
+windows.workspace = true
+pulse-common = { path = "crates/pulse-common" }
+pulse-safety = { path = "crates/pulse-safety" }
+pulse-gameboost = { path = "crates/pulse-gameboost" }
+pulse-cleaner = { path = "crates/pulse-cleaner" }
+pulse-drivers = { path = "crates/pulse-drivers" }
+pulse-tuner = { path = "crates/pulse-tuner" }
+pulse-toolbox = { path = "crates/pulse-toolbox" }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"

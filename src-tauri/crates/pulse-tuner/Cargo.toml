@@ -1,0 +1,11 @@
+[package]
+name = "pulse-tuner"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pulse-common = { path = "../pulse-common" }
+pulse-safety = { path = "../pulse-safety" }
+serde.workspace = true
+serde_json.workspace = true
+windows.workspace = true

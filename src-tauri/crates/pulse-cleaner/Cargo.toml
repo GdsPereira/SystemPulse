@@ -1,0 +1,14 @@
+[package]
+name = "pulse-cleaner"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pulse-common = { path = "../pulse-common" }
+pulse-safety = { path = "../pulse-safety" }
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+windows.workspace = true
