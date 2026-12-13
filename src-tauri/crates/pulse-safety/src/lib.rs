@@ -1,4 +1,5 @@
 pub mod driver_backup;
+pub mod change_history;
 pub mod reg_backup;
 pub mod restore_point;
 pub mod snapshot;

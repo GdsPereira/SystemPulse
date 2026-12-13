@@ -49,11 +49,11 @@ export function DriversPage({ isElevated }: DriversPageProps) {
       const res = await api.scanDrivers(true);
       setSnap(res);
       if (res.wua.status === "ok") {
-        setSelectedUpdateIds(res.wua.updates.map((u) => u.update_id));
+        setSelectedUpdateIds([]);
         setStatusMsg(
           res.wua.updates.length > 0
-            ? `${res.wua.updates.length} atualização(ões) oficial(is) WHQL encontrada(s).`
-            : "Nenhum driver WHQL pendente no Windows Update."
+            ? `${res.wua.updates.length} oferta(s) encontrada(s) no Windows Update; selecione apenas as vinculadas a um dispositivo local.`
+            : "Nenhum driver pendente encontrado no Windows Update."
         );
       } else {
         setStatusMsg(`WUA indisponível: ${res.wua.reason}`);
@@ -134,10 +134,10 @@ export function DriversPage({ isElevated }: DriversPageProps) {
       <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
         <div>
           <h2 className="card-title" style={{ fontSize: 17 }}>
-            <Cpu size={18} color="#38bdf8" /> Drivers Oficiais (WHQL) & Game Runtimes
+            <Cpu size={18} color="#38bdf8" /> Drivers do Windows Update & Game Runtimes
           </h2>
           <p className="card-sub">
-            Inventário PnP nativo via SetupAPI + Windows Update Driver Engine + VC++/DirectX/.NET via Winget.
+            Inventário PnP nativo via SetupAPI. As ofertas vêm do Windows Update; o vínculo é confirmado por Hardware ID/Compatible ID. A assinatura do pacote é validada pelo Windows durante a instalação.
           </p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
@@ -150,7 +150,7 @@ export function DriversPage({ isElevated }: DriversPageProps) {
             disabled={searchingWua}
           >
             <Search size={14} />
-            {searchingWua ? "Buscando WHQL..." : "Buscar WHQL Online"}
+            {searchingWua ? "Buscando no Windows Update..." : "Buscar drivers no Windows Update"}
           </button>
         </div>
       </div>
@@ -195,7 +195,7 @@ export function DriversPage({ isElevated }: DriversPageProps) {
           className={`btn ${tab === "updates" ? "btn-primary" : ""}`}
           onClick={() => setTab("updates")}
         >
-          Atualizações WHQL ({snap?.wua.status === "ok" ? snap.wua.updates.length : 0})
+          Atualizações WU ({snap?.wua.status === "ok" ? snap.wua.updates.length : 0})
         </button>
         <button
           className={`btn ${tab === "devices" ? "btn-primary" : ""}`}
@@ -222,13 +222,13 @@ export function DriversPage({ isElevated }: DriversPageProps) {
             </div>
           ) : snap.wua.updates.length === 0 ? (
             <div className="pill green">
-              <CheckCircle2 size={14} /> Todos os drivers disponíveis via Windows Update WHQL estão em dia.
+                <CheckCircle2 size={14} /> Nenhuma oferta de driver pendente foi encontrada no Windows Update.
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span className="card-sub">
-                  Antes de instalar, o SystemPulse cria Ponto de Restauração e exporta o `.inf` atual.
+                  Fonte: Windows Update. O SystemPulse cria Ponto de Restauração e exporta o `.inf` atual quando disponível. Ofertas sem vínculo por ID não podem ser selecionadas. O WUA não fornece o número da versão candidata nesta consulta; exibimos o título e a data sem afirmar que a versão é numericamente mais nova.
                 </span>
                 <button
                   className="btn btn-primary"
@@ -247,22 +247,25 @@ export function DriversPage({ isElevated }: DriversPageProps) {
                 <thead>
                   <tr>
                     <th>Sel.</th>
-                    <th>Driver WHQL</th>
-                    <th>Dispositivo Local</th>
-                    <th>Fabricante / Classe</th>
-                    <th>Data</th>
+                    <th>Oferta do Windows Update</th>
+                    <th>Dispositivo / Vínculo</th>
+                    <th>Provedor / Classe</th>
+                    <th>Driver instalado</th>
+                    <th>Data da oferta</th>
                     <th>Tamanho</th>
                   </tr>
                 </thead>
                 <tbody>
                   {snap.wua.updates.map((u) => {
                     const checked = selectedUpdateIds.includes(u.update_id);
+                    const isMatched = u.match_kind !== "unmatched" && Boolean(u.matched_device_name);
                     return (
                       <tr key={u.update_id}>
                         <td>
                           <input
                             type="checkbox"
                             checked={checked}
+                            disabled={!isMatched || installing}
                             onChange={(e) => {
                               setSelectedUpdateIds((prev) =>
                                 e.target.checked
@@ -273,9 +276,18 @@ export function DriversPage({ isElevated }: DriversPageProps) {
                           />
                         </td>
                         <td style={{ fontWeight: 600 }}>{u.title}</td>
-                        <td>{u.matched_device_name ?? u.driver_model}</td>
+                        <td>
+                          {u.matched_device_name ?? u.driver_model}
+                          <div className="card-sub">
+                            {u.match_kind === "hardware_id" ? "Hardware ID compatível" : u.match_kind === "compatible_id" ? "Compatible ID compatível" : "Sem correspondência local — bloqueado"}
+                          </div>
+                        </td>
                         <td className="card-sub">
-                          {u.driver_manufacturer} • {u.driver_class}
+                          {u.driver_provider || u.driver_manufacturer} • {u.driver_class}
+                        </td>
+                        <td className="card-sub">
+                          {u.matched_device_driver_version ?? "Versão não detectada"}
+                          {u.matched_device_driver_date ? ` • ${u.matched_device_driver_date}` : ""}
                         </td>
                         <td>{u.driver_ver_date || "-"}</td>
                         <td>{formatBytes(u.max_download_bytes)}</td>

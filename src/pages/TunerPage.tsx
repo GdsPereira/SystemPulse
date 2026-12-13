@@ -1,6 +1,6 @@
 import { Power, RefreshCw, Sliders, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api } from "../lib/tauri";
+import { api, formatBytes } from "../lib/tauri";
 import type { StartupItem, SystemTweakItem, TunerOverview } from "../types";
 
 interface TunerPageProps {
@@ -47,6 +47,20 @@ export function TunerPage({ isElevated }: TunerPageProps) {
     }
   };
 
+  const shutdownWsl = async () => {
+    const running = overview?.performance.wsl_running_distros ?? [];
+    const detail = running.length > 0
+      ? `\n\nDistribuições em execução: ${running.join(", ")}. Os processos e contêineres ativos serão encerrados.`
+      : "";
+    if (!window.confirm(`Encerrar o WSL agora para liberar memória?${detail}`)) return;
+    try {
+      setMsg(await api.shutdownWsl());
+      await refresh();
+    } catch (e) {
+      setMsg(String(e));
+    }
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
@@ -71,6 +85,28 @@ export function TunerPage({ isElevated }: TunerPageProps) {
           </button>
         </div>
       )}
+
+      <div className="card">
+        <div className="card-title" style={{ marginBottom: 8 }}>
+          <Zap size={16} color="#38bdf8" /> Uso atual e WSL
+        </div>
+        <div className="card-sub" style={{ marginBottom: 12 }}>
+          Memória disponível: {formatBytes(overview?.performance.available_memory_bytes ?? 0)} de {formatBytes(overview?.performance.total_memory_bytes ?? 0)}.
+          {overview?.performance.wsl_installed
+            ? overview.performance.wsl_running_distros.length > 0
+              ? ` WSL ativo: ${overview.performance.wsl_running_distros.join(", ")}.`
+              : " WSL instalado, sem distribuições em execução."
+            : " WSL não detectado."}
+        </div>
+        <button
+          className="btn btn-danger"
+          disabled={!overview?.performance.wsl_installed || overview.performance.wsl_running_distros.length === 0 || loading}
+          onClick={() => void shutdownWsl()}
+          title="Encerra as distribuições e contêineres WSL ativos; eles iniciam novamente quando usados."
+        >
+          Encerrar WSL e liberar memória
+        </button>
+      </div>
 
       {/* Tweaks de Sistema */}
       <div className="card">

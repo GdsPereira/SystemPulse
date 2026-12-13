@@ -13,6 +13,8 @@ pub enum RepairToolId {
     DismRestoreHealth,
     NetworkReset,
     RebuildIconCache,
+    ChkdskScan,
+    MemoryDiagnostic,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,6 +145,20 @@ where
                 reboot_recommended: false,
                 summary: "Cache de ícones atualizado. Faça logoff ou reinicie o Explorer se algum ícone persistir.".into(),
             })
+        }
+        RepairToolId::ChkdskScan => {
+            on_log(
+                ">>> Verificando o volume do sistema em modo somente leitura (chkdsk C:)...".into(),
+            );
+            let code = stream_process("chkdsk", &["C:"], &mut on_log).await?;
+            Ok(RepairRunResult { tool, success: code == 0, reboot_recommended: false, summary: format!("Verificação somente leitura concluída (código {code}). Nenhuma correção foi agendada.") })
+        }
+        RepairToolId::MemoryDiagnostic => {
+            on_log(">>> Abrindo o Diagnóstico de Memória do Windows. A ferramenta solicitará reinicialização para iniciar o teste.".into());
+            hidden_command("mdsched.exe").spawn().map_err(|e| {
+                format!("Não foi possível iniciar o Diagnóstico de Memória do Windows: {e}")
+            })?;
+            Ok(RepairRunResult { tool, success: true, reboot_recommended: true, summary: "Ferramenta aberta. Escolha quando reiniciar para executar o teste; o resultado aparece após a inicialização.".into() })
         }
     }
 }

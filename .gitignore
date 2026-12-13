@@ -7,12 +7,17 @@
 /src-tauri/target
 /target
 **/*.rs.bk
-Cargo.lock
+src-tauri/gen/
 
 # Binários portáteis e relatórios
-/SystemPulse.exe
+SystemPulse*.exe
+*.backup-*
+release-out/
 self_test_report.json
 *.log
 *.tmp
 .DS_Store
 Thumbs.db
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/

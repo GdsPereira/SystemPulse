@@ -8,12 +8,25 @@ pub struct WuaDriverUpdate {
     pub title: String,
     pub driver_class: String,
     pub driver_manufacturer: String,
+    pub driver_provider: String,
     pub driver_model: String,
     pub driver_hardware_id: String,
     pub driver_ver_date: String,
     pub max_download_bytes: u64,
     pub matched_device_name: Option<String>,
     pub matched_inf_name: Option<String>,
+    pub matched_device_driver_version: Option<String>,
+    pub matched_device_driver_date: Option<String>,
+    pub matched_hardware_id: Option<String>,
+    pub match_kind: DriverMatchKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DriverMatchKind {
+    HardwareId,
+    CompatibleId,
+    Unmatched,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +50,7 @@ try {
       Title = $u.Title
       DriverClass = $u.DriverClass
       DriverManufacturer = $u.DriverManufacturer
+      DriverProvider = $u.DriverProvider
       DriverModel = $u.DriverModel
       DriverHardwareID = $u.DriverHardwareID
       DriverVerDate = if ($u.DriverVerDate) { $u.DriverVerDate.ToString("yyyy-MM-dd") } else { "" }
@@ -87,6 +101,7 @@ try {
         title: Option<String>,
         driver_class: Option<String>,
         driver_manufacturer: Option<String>,
+        driver_provider: Option<String>,
         driver_model: Option<String>,
         driver_hardware_id: Option<String>,
         driver_ver_date: Option<String>,
@@ -106,20 +121,30 @@ try {
         .map(|r| {
             let hw = r.driver_hardware_id.unwrap_or_default();
             let norm_hw = normalize_hwid(&hw);
-            let matched = local_devices.iter().find(|d| {
+            let hardware_match = local_devices.iter().find(|d| {
                 !norm_hw.is_empty()
-                    && d.hardware_ids
-                        .iter()
-                        .any(|dh| normalize_hwid(dh) == norm_hw)
+                    && d.hardware_ids.iter().any(|dh| normalize_hwid(dh) == norm_hw)
             });
+            let compatible_match = local_devices.iter().find(|d| {
+                !norm_hw.is_empty()
+                    && d.compatible_ids.iter().any(|dh| normalize_hwid(dh) == norm_hw)
+            });
+            let (matched, match_kind) = if let Some(device) = hardware_match {
+                (Some(device), DriverMatchKind::HardwareId)
+            } else if let Some(device) = compatible_match {
+                (Some(device), DriverMatchKind::CompatibleId)
+            } else {
+                (None, DriverMatchKind::Unmatched)
+            };
 
             WuaDriverUpdate {
                 update_id: r.update_id.unwrap_or_default(),
-                title: r.title.unwrap_or_else(|| "Driver WHQL".into()),
+                title: r.title.unwrap_or_else(|| "Atualização de driver do Windows Update".into()),
                 driver_class: r.driver_class.unwrap_or_default(),
                 driver_manufacturer: r.driver_manufacturer.unwrap_or_default(),
+                driver_provider: r.driver_provider.unwrap_or_default(),
                 driver_model: r.driver_model.unwrap_or_default(),
-                driver_hardware_id: hw,
+                driver_hardware_id: hw.clone(),
                 driver_ver_date: r.driver_ver_date.unwrap_or_default(),
                 max_download_bytes: r.max_download_size.unwrap_or(0),
                 matched_device_name: matched.map(|m| m.name.clone()),
@@ -130,6 +155,14 @@ try {
                         None
                     }
                 }),
+                matched_device_driver_version: matched.and_then(|m| {
+                    if m.driver_version.is_empty() { None } else { Some(m.driver_version.clone()) }
+                }),
+                matched_device_driver_date: matched.and_then(|m| {
+                    if m.driver_date.is_empty() { None } else { Some(m.driver_date.clone()) }
+                }),
+                matched_hardware_id: matched.map(|_| hw.clone()),
+                match_kind,
             }
         })
         .collect();

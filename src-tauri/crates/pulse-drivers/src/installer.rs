@@ -1,4 +1,5 @@
 use crate::pnp_inventory::PnpDeviceInfo;
+use crate::wua_search::{search_wua_driver_updates, DriverMatchKind, WuaSearchOutcome};
 use pulse_common::{decode_windows_output, hidden_command, is_elevated};
 use pulse_safety::driver_backup::DriverBackupManager;
 use pulse_safety::restore_point::create_restore_point;
@@ -26,6 +27,25 @@ pub fn install_wua_drivers_safely(
     }
     if update_ids.is_empty() {
         return Err("Nenhum driver selecionado para instalação.".into());
+    }
+
+    if update_ids.iter().any(|id| !is_windows_update_id(id)) {
+        return Err("A seleção contém um identificador de atualização inválido.".into());
+    }
+    let current_scan = search_wua_driver_updates(local_devices);
+    let available = match current_scan {
+        WuaSearchOutcome::Ok { updates } => updates,
+        WuaSearchOutcome::Unavailable { reason } => {
+            return Err(format!("Não foi possível revalidar a oferta no Windows Update: {reason}"));
+        }
+    };
+    for id in update_ids {
+        let update = available.iter().find(|u| u.update_id.eq_ignore_ascii_case(id));
+        match update {
+            Some(u) if u.match_kind != DriverMatchKind::Unmatched => {}
+            Some(_) => return Err(format!("A oferta {id} não corresponde a um dispositivo local.")),
+            None => return Err(format!("A oferta {id} não está mais disponível no Windows Update.")),
+        }
     }
 
     // 1. Create Windows Restore Point
@@ -137,4 +157,13 @@ $obj | ConvertTo-Json -Compress
         reboot_required: parsed.reboot.unwrap_or(false),
         messages,
     })
+}
+
+fn is_windows_update_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && [8, 13, 18, 23].iter().all(|&i| bytes[i] == b'-')
+        && bytes.iter().enumerate().all(|(i, b)| {
+            [8, 13, 18, 23].contains(&i) || b.is_ascii_hexdigit()
+        })
 }

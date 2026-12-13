@@ -103,11 +103,31 @@ pub fn run() {
             commands::cmd_apply_one_click_care,
             commands::cmd_scan_cleaner,
             commands::cmd_execute_cleaner,
+            commands::cmd_get_change_history,
+            commands::cmd_get_protection_overview,
+            commands::cmd_get_network_communications,
+            commands::cmd_run_defender_maintenance,
+            commands::cmd_list_winget_upgrades,
+            commands::cmd_upgrade_winget_package,
+            commands::cmd_list_winget_packages,
+            commands::cmd_export_reinstall_manifest,
+            commands::cmd_list_printers,
+            commands::cmd_clear_printer_queue,
+            commands::cmd_install_winget_package,
+            commands::cmd_uninstall_winget_package,
+            commands::cmd_get_system_health,
+            commands::cmd_open_windows_update,
+            commands::cmd_get_monthly_maintenance,
+            commands::cmd_set_monthly_maintenance,
+            commands::cmd_search_windows_updates,
+            commands::cmd_install_windows_update,
             commands::cmd_scan_drivers,
             commands::cmd_export_driver_backup,
             commands::cmd_install_wua_drivers,
             commands::cmd_install_runtime,
             commands::cmd_get_tuner_overview,
+            commands::cmd_get_performance_overview,
+            commands::cmd_shutdown_wsl,
             commands::cmd_set_startup_enabled,
             commands::cmd_apply_system_tweak,
             commands::cmd_run_repair_tool,
@@ -162,13 +182,8 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
-            let quit_item = MenuItem::with_id(
-                app,
-                "quit",
-                "Sair (Restaurar e Fechar)",
-                true,
-                None::<&str>,
-            )?;
+            let quit_item =
+                MenuItem::with_id(app, "quit", "Sair (Restaurar e Fechar)", true, None::<&str>)?;
 
             let tray_menu =
                 Menu::with_items(app, &[&open_item, &toggle_item, &rollback_item, &quit_item])?;
@@ -232,10 +247,9 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 loop {
                     let ping_ms = network::probe_latency_ms("1.1.1.1", 1000).await;
-                    let (gpu_tel, gpu_procs) =
-                        tokio::task::spawn_blocking(gpu::query_gpu_snapshot)
-                            .await
-                            .unwrap_or_else(|_| (GpuTelemetry::default(), HashMap::new()));
+                    let (gpu_tel, gpu_procs) = tokio::task::spawn_blocking(gpu::query_gpu_snapshot)
+                        .await
+                        .unwrap_or_else(|_| (GpuTelemetry::default(), HashMap::new()));
                     let sleep_ms = {
                         if let Ok(mut guard) = daemon_loop.lock() {
                             run_background_tick(&mut guard, ping_ms, gpu_tel, gpu_procs);

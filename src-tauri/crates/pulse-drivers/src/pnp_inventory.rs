@@ -5,7 +5,7 @@ use windows::core::PCWSTR;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_DevNode_Status, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
     SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW, CM_DEVNODE_STATUS_FLAGS, CM_PROB,
-    DIGCF_ALLCLASSES, DIGCF_PRESENT, DN_HAS_PROBLEM, HDEVINFO, SPDRP_CLASS, SPDRP_DEVICEDESC,
+    DIGCF_ALLCLASSES, DIGCF_PRESENT, DN_HAS_PROBLEM, HDEVINFO, SPDRP_CLASS, SPDRP_COMPATIBLEIDS, SPDRP_DEVICEDESC,
     SPDRP_DRIVER, SPDRP_FRIENDLYNAME, SPDRP_HARDWAREID, SPDRP_MFG, SP_DEVINFO_DATA,
     SETUP_DI_REGISTRY_PROPERTY,
 };
@@ -63,6 +63,7 @@ pub struct PnpDeviceInfo {
     pub class_name: String,
     pub category: DeviceCategory,
     pub hardware_ids: Vec<String>,
+    pub compatible_ids: Vec<String>,
     pub driver_version: String,
     pub driver_date: String,
     pub provider_name: String,
@@ -297,6 +298,7 @@ pub fn enumerate_pnp_devices() -> Vec<PnpDeviceInfo> {
             }
 
             let hardware_ids = get_dev_prop_multi_sz(dev_info, &dev_data, SPDRP_HARDWAREID);
+            let compatible_ids = get_dev_prop_multi_sz(dev_info, &dev_data, SPDRP_COMPATIBLEIDS);
             if hardware_ids.is_empty() {
                 continue;
             }
@@ -348,6 +350,7 @@ pub fn enumerate_pnp_devices() -> Vec<PnpDeviceInfo> {
                 class_name,
                 category,
                 hardware_ids,
+                compatible_ids,
                 driver_version,
                 driver_date,
                 provider_name,

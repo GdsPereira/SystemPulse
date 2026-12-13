@@ -10,7 +10,7 @@ fn health_score_perfect_and_clamped_extremes() {
         registry_issues: 0,
         high_impact_startup_active: 1,
         hags_or_gamemode_missing: false,
-        free_system_drive_pct: 45.0,
+        free_system_drive_pct: Some(45.0),
         ping_ms: Some(14.0),
         has_restore_point_or_backup: true,
     });
@@ -29,7 +29,7 @@ fn health_score_perfect_and_clamped_extremes() {
         registry_issues: 200,
         high_impact_startup_active: 20,
         hags_or_gamemode_missing: true,
-        free_system_drive_pct: 3.0,
+        free_system_drive_pct: Some(3.0),
         ping_ms: None,
         has_restore_point_or_backup: false,
     });

@@ -1,68 +1,37 @@
-import { Play, RefreshCw } from "lucide-react";
-
 interface HealthGaugeProps {
   score: number | null;
   gradeLabel: string;
   scanning: boolean;
-  onScan: () => void;
 }
 
-export function HealthGauge({ score, gradeLabel, scanning, onScan }: HealthGaugeProps) {
-  const displayScore = score ?? 100;
-  const radius = 74;
+export function HealthGauge({ score, gradeLabel, scanning }: HealthGaugeProps) {
+  const displayScore = score ?? 0;
+  const radius = 58;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (displayScore / 100) * circumference;
-
-  const strokeColor =
-    displayScore >= 90 ? "#10b981" : displayScore >= 70 ? "#f59e0b" : "#f43f5e";
+  const color = score === null ? "#42566e" : score >= 85 ? "#44c89a" : score >= 65 ? "#e7b65e" : "#e5767e";
 
   return (
-    <div className="scan-circle-wrap">
-      <svg
-        width="170"
-        height="170"
-        viewBox="0 0 170 170"
-        style={{ position: "absolute", inset: 0, transform: "rotate(-90deg)" }}
-      >
+    <div className={`health-gauge ${scanning ? "health-gauge-scanning" : ""}`} aria-label={score === null ? "Saúde do sistema não analisada" : `Saúde do sistema: ${score} de 100, ${gradeLabel}`}>
+      <svg viewBox="0 0 140 140" role="img" aria-hidden="true">
+        <circle cx="70" cy="70" r={radius} className="gauge-track" />
         <circle
-          cx="85"
-          cy="85"
+          cx="70"
+          cy="70"
           r={radius}
-          fill="none"
-          stroke="#1e293b"
-          strokeWidth="8"
-        />
-        <circle
-          cx="85"
-          cy="85"
-          r={radius}
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth="8"
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
-          style={{ transition: "stroke-dashoffset 0.55s ease, stroke 0.3s ease" }}
+          className="gauge-value"
+          style={{ stroke: color, strokeDasharray: circumference, strokeDashoffset: dashOffset }}
         />
       </svg>
-      <button className="scan-circle-btn" onClick={onScan} disabled={scanning}>
+      <div className="gauge-copy">
         {scanning ? (
-          <>
-            <RefreshCw size={22} className="spin" />
-            <span style={{ fontSize: 12 }}>ANALISANDO</span>
-          </>
+          <><span className="gauge-number gauge-number-small">…</span><span className="gauge-caption">Analisando</span></>
         ) : score === null ? (
-          <>
-            <Play size={22} />
-            <span>SCAN</span>
-          </>
+          <><span className="gauge-number gauge-number-empty">—</span><span className="gauge-caption">Não analisado</span></>
         ) : (
-          <>
-            <span style={{ fontSize: 30, lineHeight: 1 }}>{score}</span>
-            <span style={{ fontSize: 10.5, opacity: 0.85 }}>{gradeLabel}</span>
-          </>
+          <><span className="gauge-number">{score}</span><span className="gauge-caption">{gradeLabel}</span></>
         )}
-      </button>
+      </div>
     </div>
   );
 }

@@ -93,13 +93,17 @@ pub fn scan_browser_caches() -> Vec<BrowserCacheTarget> {
             "browser_chrome",
             "Google Chrome (Cache Seguro)",
             "chrome.exe",
-            collect_chromium_profile_caches(&local_app.join("Google").join("Chrome").join("User Data")),
+            collect_chromium_profile_caches(
+                &local_app.join("Google").join("Chrome").join("User Data"),
+            ),
         ),
         (
             "browser_edge",
             "Microsoft Edge (Cache Seguro)",
             "msedge.exe",
-            collect_chromium_profile_caches(&local_app.join("Microsoft").join("Edge").join("User Data")),
+            collect_chromium_profile_caches(
+                &local_app.join("Microsoft").join("Edge").join("User Data"),
+            ),
         ),
         (
             "browser_brave",

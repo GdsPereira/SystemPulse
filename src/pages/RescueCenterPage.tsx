@@ -1,7 +1,7 @@
 import { ArchiveRestore, LifeBuoy, PlusCircle, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, formatBytes } from "../lib/tauri";
-import type { RescueOverview } from "../types";
+import type { ChangeRecord, RescueOverview } from "../types";
 
 interface RescueCenterPageProps {
   isElevated: boolean;
@@ -13,11 +13,16 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
   const [loading, setLoading] = useState(false);
   const [creatingRp, setCreatingRp] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [history, setHistory] = useState<ChangeRecord[]>([]);
+  const [monthlyMaintenance, setMonthlyMaintenance] = useState(false);
+  const [changingSchedule, setChangingSchedule] = useState(false);
 
   const load = async () => {
     setLoading(true);
     try {
       setOverview(await api.getRescueOverview());
+      setHistory(await api.getChangeHistory());
+      setMonthlyMaintenance(await api.getMonthlyMaintenance());
     } finally {
       setLoading(false);
     }
@@ -36,6 +41,20 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
     } finally {
       setCreatingRp(false);
     }
+  };
+
+  const handleMonthlyMaintenance = async () => {
+    const enable = !monthlyMaintenance;
+    const prompt = enable
+      ? "Agendar a limpeza mensal? Ela será executada no dia 1 às 03:00, somente com sua sessão aberta, e removerá temporários do usuário com mais de sete dias."
+      : "Remover a tarefa de manutenção mensal do Agendador do Windows?";
+    if (!window.confirm(prompt)) return;
+    setChangingSchedule(true);
+    try {
+      setMsg(await api.setMonthlyMaintenance(enable));
+      setMonthlyMaintenance(enable);
+    } catch (error) { setMsg(String(error)); }
+    finally { setChangingSchedule(false); }
   };
 
   return (
@@ -83,6 +102,24 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
           </button>
         </div>
       )}
+
+      <section className="card">
+        <h3 className="card-title">Manutenção mensal opcional</h3>
+        <p className="card-sub">Executa só a limpeza de temporários desta conta com mais de sete dias. Não instala atualizações, altera ajustes, esvazia a Lixeira ou repara o Windows. A tarefa roda apenas quando sua sessão estiver aberta.</p>
+        <button className={monthlyMaintenance ? "btn btn-amber" : "btn btn-primary"} disabled={changingSchedule} onClick={() => void handleMonthlyMaintenance()}>
+          {changingSchedule ? "Salvando..." : monthlyMaintenance ? "Desativar manutenção mensal" : "Agendar manutenção mensal"}
+        </button>
+      </section>
+
+      <section className="card">
+        <h3 className="card-title">Histórico de alterações deste aplicativo</h3>
+        <p className="card-sub">Registros locais das ações do SystemPulse. A limpeza de arquivos não pode ser desfeita pelo aplicativo.</p>
+        {history.length === 0 ? <p className="card-sub">Nenhuma alteração registrada ainda.</p> : (
+          <div className="data-table-wrap"><table className="data-table"><thead><tr><th>Quando</th><th>Ação</th><th>Resultado</th><th>Reversão</th></tr></thead><tbody>
+            {history.slice(0, 100).map((entry) => <tr key={entry.id}><td>{new Date(entry.timestamp).toLocaleString()}</td><td>{entry.action}</td><td>{entry.summary}</td><td>{entry.reversible ? entry.rollback_hint ?? "Disponível" : "Sem desfazer automático"}</td></tr>)}
+          </tbody></table></div>
+        )}
+      </section>
 
       {/* Backups de Drivers */}
       <div className="card">

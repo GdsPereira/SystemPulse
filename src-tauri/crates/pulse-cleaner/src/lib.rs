@@ -79,7 +79,8 @@ fn build_disk_targets() -> Vec<DiskTargetDef> {
         DiskTargetDef {
             id: "user_temp",
             name: "Arquivos Temporários do Usuário",
-            description: "Limpa arquivos antigos (>24h) em %TEMP% sem afetar instalações em andamento.",
+            description:
+                "Limpa arquivos antigos (>24h) em %TEMP% sem afetar instalações em andamento.",
             risk_level: CleanRiskLevel::Safe,
             requires_admin: false,
             selected_by_default: true,
@@ -114,7 +115,8 @@ fn build_disk_targets() -> Vec<DiskTargetDef> {
         DiskTargetDef {
             id: "gpu_shader_cache",
             name: "Caches de Shaders DirectX / GPU",
-            description: "Opcional: libera espaço, mas jogos podem recompilar shaders na próxima abertura.",
+            description:
+                "Opcional: libera espaço, mas jogos podem recompilar shaders na próxima abertura.",
             risk_level: CleanRiskLevel::OptionalShader,
             requires_admin: false,
             selected_by_default: false,
@@ -169,9 +171,13 @@ pub fn scan_cleaner() -> CleanPreview {
             id: b.id,
             name: b.browser_name,
             description: if b.is_running {
-                format!("{} está aberto — cookies/senhas intactos, arquivos em uso serão pulados.", b.exe_name)
+                format!(
+                    "{} está aberto — cookies/senhas intactos, arquivos em uso serão pulados.",
+                    b.exe_name
+                )
             } else {
-                "Limpa somente cache web/GPU. Cookies, senhas e histórico permanecem intactos.".into()
+                "Limpa somente cache web/GPU. Cookies, senhas e histórico permanecem intactos."
+                    .into()
             },
             risk_level: CleanRiskLevel::Browser,
             bytes: b.bytes,
@@ -215,7 +221,7 @@ pub fn scan_cleaner() -> CleanPreview {
             item_count: total_registry_issues as u64,
             requires_admin: registry_findings.iter().any(|f| f.requires_admin),
             browser_running: false,
-            selected_by_default: true,
+            selected_by_default: false,
             paths: Vec::new(),
         });
     }
@@ -300,4 +306,22 @@ pub fn execute_cleaner(selected_category_ids: &[String], app_data_dir: &Path) ->
     }
 
     report
+}
+
+/// Monthly unattended maintenance is intentionally restricted to the current
+/// user's temporary directory and files older than seven days.
+pub fn run_scheduled_user_temp_cleanup() -> CleanReport {
+    let stats = clean_directory_safe(&std::env::temp_dir(), Duration::from_secs(7 * 24 * 60 * 60));
+    CleanReport {
+        bytes_freed: stats.bytes_freed,
+        files_deleted: stats.files_deleted,
+        files_skipped_locked: stats.files_skipped_locked,
+        registry_removed: 0,
+        registry_skipped: 0,
+        reg_backup_id: None,
+        messages: vec![
+            "Manutenção mensal limitada a arquivos temporários do usuário com mais de sete dias."
+                .into(),
+        ],
+    }
 }

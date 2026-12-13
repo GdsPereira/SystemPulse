@@ -18,6 +18,7 @@ pub struct HealthScoreBreakdown {
     pub boot_perf_score: u8,
     pub network_safety_score: u8,
     pub grade_label: String,
+    pub is_partial: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,7 +30,7 @@ pub struct HealthScoreInput {
     pub registry_issues: usize,
     pub high_impact_startup_active: usize,
     pub hags_or_gamemode_missing: bool,
-    pub free_system_drive_pct: f32,
+    pub free_system_drive_pct: Option<f32>,
     pub ping_ms: Option<f64>,
     pub has_restore_point_or_backup: bool,
 }
@@ -51,7 +52,11 @@ pub fn compute_health_score(input: &HealthScoreInput) -> HealthScoreBreakdown {
     let excess_startup = input.high_impact_startup_active.saturating_sub(3) as u32;
     let boot_pen = (excess_startup * 3).min(15)
         + if input.hags_or_gamemode_missing { 5 } else { 0 }
-        + if input.free_system_drive_pct < 10.0 { 5 } else { 0 };
+        + if input.free_system_drive_pct.is_some_and(|pct| pct < 10.0) {
+            5
+        } else {
+            0
+        };
     let boot_perf_score = 25u8.saturating_sub(boot_pen.min(25) as u8);
 
     // 4. Network & Integrity (max 25)
@@ -61,10 +66,15 @@ pub fn compute_health_score(input: &HealthScoreInput) -> HealthScoreBreakdown {
         Some(ms) if ms > 45.0 => 3,
         Some(_) => 0,
     };
-    let backup_pen = if input.has_restore_point_or_backup { 0 } else { 5 };
+    let backup_pen = if input.has_restore_point_or_backup {
+        0
+    } else {
+        5
+    };
     let network_safety_score = 25u8.saturating_sub((ping_pen + backup_pen).min(25) as u8);
 
-    let total_score = (drivers_score + cleaner_score + boot_perf_score + network_safety_score).min(100);
+    let total_score =
+        (drivers_score + cleaner_score + boot_perf_score + network_safety_score).min(100);
     let grade_label = if total_score >= 90 {
         "Excelente".to_string()
     } else if total_score >= 70 {
@@ -80,6 +90,7 @@ pub fn compute_health_score(input: &HealthScoreInput) -> HealthScoreBreakdown {
         boot_perf_score,
         network_safety_score,
         grade_label,
+        is_partial: false,
     }
 }
 
@@ -101,8 +112,10 @@ pub struct OneClickScanReport {
     pub tuner_overview: TunerOverview,
     pub active_dns: Vec<String>,
     pub ping_ms: Option<f64>,
-    pub free_c_pct: f32,
+    pub free_c_pct: Option<f32>,
     pub recommended_actions: Vec<CareActionSummary>,
+    pub scan_issues: Vec<String>,
+    pub scan_complete: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,17 +126,17 @@ pub struct OneClickFixReport {
     pub new_scan: OneClickScanReport,
 }
 
-fn system_drive_free_pct() -> f32 {
+fn system_drive_free_pct() -> Option<f32> {
     let disks = Disks::new_with_refreshed_list();
     for d in disks.list() {
         let mount = d.mount_point().to_string_lossy().to_ascii_uppercase();
         if mount.starts_with("C:") {
             let total = d.total_space().max(1);
             let avail = d.available_space();
-            return (avail as f64 / total as f64 * 100.0) as f32;
+            return Some((avail as f64 / total as f64 * 100.0) as f32);
         }
     }
-    50.0
+    None
 }
 
 pub async fn run_one_click_scan<F>(app_data_dir: &Path, mut on_progress: F) -> OneClickScanReport
@@ -151,23 +164,46 @@ where
         pct: 85,
     });
 
-    let cleaner_preview = cleaner_res.unwrap_or_else(|_| CleanPreview {
-        categories: Vec::new(),
-        registry_findings: Vec::new(),
-        total_reclaimable_bytes: 0,
-        total_files: 0,
-        total_registry_issues: 0,
-    });
-    let driver_snapshot = drivers_res.unwrap_or_else(|_| scan_local_drivers_and_runtimes());
-    let tuner_overview = tuner_res.unwrap_or_else(|_| get_tuner_overview());
-    let (_, active_dns) = dns_res.unwrap_or((None, Vec::new()));
+    let mut scan_issues = Vec::new();
+    let cleaner_preview = match cleaner_res {
+        Ok(preview) => preview,
+        Err(error) => {
+            scan_issues.push(format!("Limpeza não avaliada: {error}"));
+            CleanPreview {
+                categories: Vec::new(),
+                registry_findings: Vec::new(),
+                total_reclaimable_bytes: 0,
+                total_files: 0,
+                total_registry_issues: 0,
+            }
+        }
+    };
+    let driver_snapshot = match drivers_res {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            scan_issues.push(format!("Drivers não avaliados: {error}"));
+            scan_local_drivers_and_runtimes()
+        }
+    };
+    let tuner_overview = match tuner_res {
+        Ok(overview) => overview,
+        Err(error) => {
+            scan_issues.push(format!("Inicialização e ajustes não avaliados: {error}"));
+            get_tuner_overview()
+        }
+    };
+    let (ping_ms, active_dns) = match (ping_ms, dns_res) {
+        (ping, Ok((_, dns))) => (ping, dns),
+        (ping, Err(error)) => {
+            scan_issues.push(format!("DNS não avaliado: {error}"));
+            (ping, Vec::new())
+        }
+    };
 
     let generic_display = driver_snapshot
         .devices
         .iter()
-        .filter(|d| {
-            d.status == pulse_drivers::pnp_inventory::DriverStatus::GenericInbox
-        })
+        .filter(|d| d.status == pulse_drivers::pnp_inventory::DriverStatus::GenericInbox)
         .count();
     let high_impact_startup_active = tuner_overview
         .startup_items
@@ -181,13 +217,16 @@ where
         .map(|t| !t.enabled)
         .unwrap_or(false);
     let free_c_pct = system_drive_free_pct();
+    if free_c_pct.is_none() {
+        scan_issues.push("Espaço livre do volume do Windows não pôde ser lido.".into());
+    }
 
     let reg_backups = pulse_safety::reg_backup::RegBackupManager::new(app_data_dir).list_backups();
     let drv_backups =
         pulse_safety::driver_backup::DriverBackupManager::new(app_data_dir).list_backups();
     let has_backup = !reg_backups.is_empty() || !drv_backups.is_empty();
 
-    let score = compute_health_score(&HealthScoreInput {
+    let mut score = compute_health_score(&HealthScoreInput {
         problem_devices: driver_snapshot.problem_devices_count,
         generic_display_devices: generic_display,
         missing_runtimes: driver_snapshot.missing_runtimes_count,
@@ -199,6 +238,11 @@ where
         ping_ms,
         has_restore_point_or_backup: has_backup,
     });
+    score.is_partial = !scan_issues.is_empty();
+    if score.is_partial {
+        score.total_score = score.total_score.min(74);
+        score.grade_label = "Incompleto — leitura pendente".into();
+    }
 
     let mut actions = Vec::new();
     if cleaner_preview.total_reclaimable_bytes > 5 * 1024 * 1024 {
@@ -207,7 +251,10 @@ where
             id: "clean_disk".into(),
             category: "Limpeza".into(),
             title: format!("Liberar {mb:.1} MB de temporários e caches seguros"),
-            detail: format!("{} arquivos encontrados sem risco a dados pessoais.", cleaner_preview.total_files),
+            detail: format!(
+                "{} arquivos encontrados sem risco a dados pessoais.",
+                cleaner_preview.total_files
+            ),
             auto_fixable: true,
             requires_admin: false,
         });
@@ -287,6 +334,8 @@ where
         ping_ms,
         free_c_pct,
         recommended_actions: actions,
+        scan_complete: scan_issues.is_empty(),
+        scan_issues,
     }
 }
 
@@ -339,6 +388,29 @@ pub async fn apply_one_click_care(
     }
 
     let new_scan = run_one_click_scan(app_data_dir, |_| {}).await;
+    if let Some(report) = cleaner_report.as_ref() {
+        let _ = pulse_safety::change_history::record_change(
+            app_data_dir,
+            "one_click_cleaner",
+            &format!(
+                "{} arquivos removidos; {} bytes liberados; {} arquivos bloqueados",
+                report.files_deleted, report.bytes_freed, report.files_skipped_locked
+            ),
+            true,
+            false,
+            None,
+        );
+    }
+    for tweak in &tweaks_applied {
+        let _ = pulse_safety::change_history::record_change(
+            app_data_dir,
+            "system_tweak",
+            tweak,
+            true,
+            true,
+            Some("Desative o mesmo ajuste na página Acelerar & Boot."),
+        );
+    }
     OneClickFixReport {
         cleaner_report,
         tweaks_applied,

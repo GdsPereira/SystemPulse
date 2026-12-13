@@ -54,7 +54,12 @@ pub fn extract_executable_path(raw: &str) -> Option<String> {
         if let Some(idx) = lower.find(".exe") {
             trimmed[..idx + 4].trim().to_string()
         } else {
-            trimmed.split(',').next().unwrap_or(trimmed).trim().to_string()
+            trimmed
+                .split(',')
+                .next()
+                .unwrap_or(trimmed)
+                .trim()
+                .to_string()
         }
     };
     let expanded = expand_env_vars(&candidate);
@@ -225,8 +230,14 @@ pub fn scan_safe_registry() -> Vec<SafeRegistryFinding> {
         let wsub = to_wide_null(&full_sub);
         unsafe {
             let mut hkey = HKEY::default();
-            if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(wsub.as_ptr()), 0, KEY_READ, &mut hkey)
-                .is_ok()
+            if RegOpenKeyExW(
+                HKEY_LOCAL_MACHINE,
+                PCWSTR(wsub.as_ptr()),
+                0,
+                KEY_READ,
+                &mut hkey,
+            )
+            .is_ok()
             {
                 let _guard = SafeHKey(hkey);
                 if let Some(default_val) = read_reg_sz_value(hkey, "") {
@@ -255,7 +266,10 @@ pub fn scan_safe_registry() -> Vec<SafeRegistryFinding> {
         let clean = val_name
             .trim_end_matches(".FriendlyAppName")
             .trim_end_matches(".ApplicationCompany");
-        if clean.len() >= 6 && clean.as_bytes()[1] == b':' && clean.to_ascii_lowercase().ends_with(".exe") {
+        if clean.len() >= 6
+            && clean.as_bytes()[1] == b':'
+            && clean.to_ascii_lowercase().ends_with(".exe")
+        {
             if !Path::new(clean).exists() {
                 findings.push(SafeRegistryFinding {
                     id: format!("reg_mui_{}", findings.len()),
@@ -281,12 +295,19 @@ pub fn scan_safe_registry() -> Vec<SafeRegistryFinding> {
         let wsub = to_wide_null(&full_sub);
         unsafe {
             let mut hkey = HKEY::default();
-            if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(wsub.as_ptr()), 0, KEY_READ, &mut hkey)
-                .is_ok()
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(wsub.as_ptr()),
+                0,
+                KEY_READ,
+                &mut hkey,
+            )
+            .is_ok()
             {
                 let _guard = SafeHKey(hkey);
                 let uninst_str = read_reg_sz_value(hkey, "UninstallString");
-                let display = read_reg_sz_value(hkey, "DisplayName").unwrap_or_else(|| child.clone());
+                let display =
+                    read_reg_sz_value(hkey, "DisplayName").unwrap_or_else(|| child.clone());
                 if let Some(raw_uninst) = uninst_str {
                     if let Some(exe) = extract_executable_path(&raw_uninst) {
                         if !Path::new(&exe).exists() {

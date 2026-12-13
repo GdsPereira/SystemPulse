@@ -5,6 +5,10 @@ export type NavPage =
   | "tuner"
   | "gameboost"
   | "toolbox"
+  | "security"
+  | "software"
+  | "diagnostics"
+  | "updates"
   | "rescue";
 
 export type TurboProfile = "gaming" | "work_focus" | "passive";
@@ -18,6 +22,7 @@ export interface HealthScoreBreakdown {
   boot_perf_score: number;
   network_safety_score: number;
   grade_label: string;
+  is_partial: boolean;
 }
 
 export interface CareActionSummary {
@@ -90,6 +95,7 @@ export interface PnpDeviceInfo {
   class_name: string;
   category: DeviceCategory;
   hardware_ids: string[];
+  compatible_ids: string[];
   driver_version: string;
   driver_date: string;
   provider_name: string;
@@ -122,12 +128,17 @@ export interface WuaDriverUpdate {
   title: string;
   driver_class: string;
   driver_manufacturer: string;
+  driver_provider: string;
   driver_model: string;
   driver_hardware_id: string;
   driver_ver_date: string;
   max_download_bytes: number;
   matched_device_name: string | null;
   matched_inf_name: string | null;
+  matched_device_driver_version: string | null;
+  matched_device_driver_date: string | null;
+  matched_hardware_id: string | null;
+  match_kind: "hardware_id" | "compatible_id" | "unmatched";
 }
 
 export type WuaSearchOutcome =
@@ -186,6 +197,14 @@ export interface SystemTweakItem {
 export interface TunerOverview {
   startup_items: StartupItem[];
   tweaks: SystemTweakItem[];
+  performance: PerformanceOverview;
+}
+
+export interface PerformanceOverview {
+  total_memory_bytes: number;
+  available_memory_bytes: number;
+  wsl_installed: boolean;
+  wsl_running_distros: string[];
 }
 
 export interface OneClickScanReport {
@@ -195,8 +214,10 @@ export interface OneClickScanReport {
   tuner_overview: TunerOverview;
   active_dns: string[];
   ping_ms: number | null;
-  free_c_pct: number;
+  free_c_pct: number | null;
   recommended_actions: CareActionSummary[];
+  scan_issues: string[];
+  scan_complete: boolean;
 }
 
 export interface OneClickFixReport {
@@ -211,7 +232,9 @@ export type RepairToolId =
   | "dism_check_health"
   | "dism_restore_health"
   | "network_reset"
-  | "rebuild_icon_cache";
+  | "rebuild_icon_cache"
+  | "chkdsk_scan"
+  | "memory_diagnostic";
 
 export interface RepairRunResult {
   tool: RepairToolId;
@@ -262,6 +285,95 @@ export interface RegistryBackupEntry {
   file_path: string;
   created_at: string;
   size_bytes: number;
+}
+
+export interface ChangeRecord {
+  id: string;
+  timestamp: string;
+  action: string;
+  summary: string;
+  success: boolean;
+  reversible: boolean;
+  rollback_hint: string | null;
+}
+
+export interface ProtectionOverview {
+  available: boolean;
+  antivirus_enabled: boolean | null;
+  realtime_enabled: boolean | null;
+  signatures_updated: string | null;
+  firewall_profiles_enabled: string[];
+  warning: string | null;
+}
+
+export interface TcpConnectionItem {
+  pid: number;
+  process_name: string;
+  local_address: string;
+  local_port: number;
+  remote_address: string;
+  remote_port: number;
+  state: string;
+}
+
+export interface UdpEndpointItem {
+  pid: number;
+  process_name: string;
+  local_address: string;
+  local_port: number;
+}
+
+export interface NetworkCommunications {
+  tcp: TcpConnectionItem[];
+  udp: UdpEndpointItem[];
+}
+
+export interface PhysicalDiskHealth {
+  name: string;
+  health: string | null;
+  operational_status: string | null;
+  media_type: string | null;
+}
+
+export interface SystemCrashEvent {
+  occurred_at: string | null;
+  event_id: number;
+  source: string;
+  summary: string;
+}
+
+export interface PrinterQueueItem {
+  name: string;
+  status: string;
+  queued_jobs: number;
+}
+
+export interface SystemHealthOverview {
+  system_volume_free_bytes: number | null;
+  system_volume_total_bytes: number | null;
+  pending_reboot: boolean | null;
+  latest_hotfix_id: string | null;
+  latest_hotfix_date: string | null;
+  minidump_count: number | null;
+  recent_crash_events: SystemCrashEvent[];
+  disks: PhysicalDiskHealth[];
+  warning: string | null;
+}
+
+export interface WindowsUpdateItem {
+  update_id: string;
+  title: string;
+  kb_ids: string[];
+  downloaded: boolean;
+  mandatory: boolean;
+  size_bytes: number;
+}
+
+export interface WindowsUpdateInstallResult {
+  update_id: string;
+  result_code: number;
+  reboot_required: boolean;
+  message: string;
 }
 
 export interface RescueOverview {

@@ -44,6 +44,18 @@ const REPAIR_TOOLS: {
     desc: "Corrige ícones em branco ou corrompidos na Área de Trabalho e Explorer.",
     admin: false,
   },
+  {
+    id: "chkdsk_scan",
+    title: "Verificar disco (CHKDSK)",
+    desc: "Verifica o volume C: sem agendar correções nem reiniciar o computador.",
+    admin: true,
+  },
+  {
+    id: "memory_diagnostic",
+    title: "Diagnóstico de Memória",
+    desc: "Abre a ferramenta do Windows para agendar teste de memória após reinicialização.",
+    admin: false,
+  },
 ];
 
 export function ToolboxPage({ isElevated }: ToolboxPageProps) {
@@ -74,6 +86,8 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
   }, [logs]);
 
   const handleRepair = async (tool: RepairToolId) => {
+    const selectedTool = REPAIR_TOOLS.find((item) => item.id === tool);
+    if (!window.confirm(`Executar ${selectedTool?.title ?? tool}?\n\n${selectedTool?.desc ?? ""}\n\nEsta ferramenta pode alterar o Windows ou exigir reinicialização.`)) return;
     setRunningRepair(true);
     setRepairSummary(null);
     setLogs([]);

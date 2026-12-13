@@ -3,6 +3,7 @@ import type {
   AppConfig,
   CleanPreview,
   CleanReport,
+  ChangeRecord,
   DashboardSnapshot,
   DiskAnalysisReport,
   DnsBenchmarkResult,
@@ -11,6 +12,13 @@ import type {
   DriverSuiteSnapshot,
   OneClickFixReport,
   OneClickScanReport,
+  ProtectionOverview,
+  NetworkCommunications,
+  PerformanceOverview,
+  PrinterQueueItem,
+  SystemHealthOverview,
+  WindowsUpdateItem,
+  WindowsUpdateInstallResult,
   RepairRunResult,
   RepairToolId,
   RescueOverview,
@@ -59,6 +67,8 @@ export const api = {
 
   // Tuner & Startup
   getTunerOverview: () => invoke<TunerOverview>("cmd_get_tuner_overview"),
+  getPerformanceOverview: () => invoke<PerformanceOverview>("cmd_get_performance_overview"),
+  shutdownWsl: () => invoke<string>("cmd_shutdown_wsl"),
   setStartupEnabled: (scope: StartupScope, name: string, enabled: boolean) =>
     invoke<void>("cmd_set_startup_enabled", { scope, name, enabled }),
   applySystemTweak: (id: string, enable: boolean) =>
@@ -76,6 +86,24 @@ export const api = {
 
   // Rescue Center
   getRescueOverview: () => invoke<RescueOverview>("cmd_get_rescue_overview"),
+  getChangeHistory: () => invoke<ChangeRecord[]>("cmd_get_change_history"),
+  getProtectionOverview: () => invoke<ProtectionOverview>("cmd_get_protection_overview"),
+  getNetworkCommunications: () => invoke<NetworkCommunications>("cmd_get_network_communications"),
+  runDefenderMaintenance: (quickScan: boolean) => invoke<string>("cmd_run_defender_maintenance", { quickScan }),
+  listWingetUpgrades: () => invoke<string>("cmd_list_winget_upgrades"),
+  upgradeWingetPackage: (packageId: string) => invoke<string>("cmd_upgrade_winget_package", { packageId }),
+  listWingetPackages: () => invoke<string>("cmd_list_winget_packages"),
+  exportReinstallManifest: () => invoke<string>("cmd_export_reinstall_manifest"),
+  listPrinters: () => invoke<PrinterQueueItem[]>("cmd_list_printers"),
+  clearPrinterQueue: (printerName: string) => invoke<string>("cmd_clear_printer_queue", { printerName }),
+  installWingetPackage: (packageId: string) => invoke<string>("cmd_install_winget_package", { packageId }),
+  uninstallWingetPackage: (packageId: string) => invoke<string>("cmd_uninstall_winget_package", { packageId }),
+  getSystemHealth: () => invoke<SystemHealthOverview>("cmd_get_system_health"),
+  openWindowsUpdate: () => invoke<void>("cmd_open_windows_update"),
+  getMonthlyMaintenance: () => invoke<boolean>("cmd_get_monthly_maintenance"),
+  setMonthlyMaintenance: (enable: boolean) => invoke<string>("cmd_set_monthly_maintenance", { enable }),
+  searchWindowsUpdates: () => invoke<WindowsUpdateItem[]>("cmd_search_windows_updates"),
+  installWindowsUpdate: (updateId: string) => invoke<WindowsUpdateInstallResult>("cmd_install_windows_update", { updateId }),
   createRestorePoint: (description?: string) =>
     invoke<{
       created: boolean;

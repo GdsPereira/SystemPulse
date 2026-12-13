@@ -1,15 +1,22 @@
 import {
   Activity,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   HardDrive,
   LifeBuoy,
+  PackageCheck,
+  Shield,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Trash2,
   Wrench,
   Zap,
+  Power,
+  Gauge,
+  Download,
 } from "lucide-react";
+import { useState } from "react";
 import type { NavPage, TurboProfile } from "../types";
 
 interface SidebarProps {
@@ -21,14 +28,36 @@ interface SidebarProps {
   gameActive: boolean;
 }
 
-const NAV_ITEMS: { id: NavPage; label: string; icon: typeof Activity }[] = [
-  { id: "care", label: "1-Click Care", icon: Sparkles },
-  { id: "drivers", label: "Drivers & Runtimes", icon: Cpu },
-  { id: "cleaner", label: "Limpeza Profunda", icon: Trash2 },
-  { id: "tuner", label: "Acelerar & Boot", icon: Zap },
-  { id: "gameboost", label: "GamePulse Turbo", icon: Activity },
-  { id: "toolbox", label: "Ferramentas", icon: Wrench },
-  { id: "rescue", label: "Centro de Resgate", icon: LifeBuoy },
+const NAV_GROUPS: {
+  label: string;
+  items: { id: NavPage; label: string; icon: typeof Activity }[];
+}[] = [
+  { label: "Visão geral", items: [{ id: "care", label: "Visão geral", icon: Gauge }] },
+  {
+    label: "Sistema",
+    items: [
+      { id: "drivers", label: "Drivers", icon: Cpu },
+      { id: "tuner", label: "Inicialização", icon: Power },
+      { id: "cleaner", label: "Limpeza", icon: Trash2 },
+      { id: "security", label: "Segurança", icon: Shield },
+      { id: "diagnostics", label: "Diagnóstico", icon: Activity },
+      { id: "updates", label: "Windows Update", icon: Download },
+    ],
+  },
+  {
+    label: "Ferramentas",
+    items: [
+      { id: "software", label: "Aplicativos", icon: PackageCheck },
+      { id: "toolbox", label: "Caixa de ferramentas", icon: Wrench },
+    ],
+  },
+  {
+    label: "GamePulse",
+    items: [
+      { id: "gameboost", label: "Turbo", icon: Zap },
+      { id: "rescue", label: "Centro de Resgate", icon: LifeBuoy },
+    ],
+  },
 ];
 
 export function Sidebar({
@@ -39,75 +68,75 @@ export function Sidebar({
   turboProfile,
   gameActive,
 }: SidebarProps) {
+  const [collapsed, setCollapsed] = useState(false);
+
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar ${collapsed ? "sidebar-collapsed" : ""}`}>
       <div className="brand-box">
-        <div className="brand-icon">
-          <HardDrive size={20} />
-        </div>
-        <div>
-          <div className="brand-title">SystemPulse</div>
-          <div className="brand-sub">Care • Drivers • GamePulse</div>
-        </div>
+        <div className="brand-icon"><Activity size={19} strokeWidth={2.2} /></div>
+        {!collapsed && (
+          <div className="brand-copy">
+            <div className="brand-title">SystemPulse</div>
+            <div className="brand-sub">Manutenção do sistema</div>
+          </div>
+        )}
       </div>
 
-      <nav className="nav-list">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = activePage === item.id;
-          return (
-            <button
-              key={item.id}
-              className={`nav-item ${active ? "active" : ""}`}
-              onClick={() => onSelect(item.id)}
-            >
-              <span className="nav-left">
-                <Icon size={16} />
-                <span>{item.label}</span>
-              </span>
-              {item.id === "gameboost" && gameActive && (
-                <span className="pill green" style={{ padding: "1px 6px", fontSize: 10 }}>
-                  ON
-                </span>
-              )}
-              {item.id === "gameboost" && !gameActive && turboProfile === "work_focus" && (
-                <span className="pill sky" style={{ padding: "1px 6px", fontSize: 10 }}>
-                  FOCO
-                </span>
-              )}
-            </button>
-          );
-        })}
+      <button
+        className="sidebar-collapse"
+        onClick={() => setCollapsed((value) => !value)}
+        aria-label={collapsed ? "Expandir navegação" : "Recolher navegação"}
+        aria-expanded={!collapsed}
+        title={collapsed ? "Expandir navegação" : "Recolher navegação"}
+      >
+        {collapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+      </button>
+
+      <nav className="nav-list" aria-label="Navegação principal">
+        {NAV_GROUPS.map((group) => (
+          <section className="nav-group" key={group.label}>
+            {!collapsed && <div className="nav-group-label">{group.label}</div>}
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const active = activePage === item.id;
+              const badge = item.id === "gameboost"
+                ? gameActive ? "ON" : turboProfile === "work_focus" ? "FOCO" : null
+                : null;
+              return (
+                <button
+                  key={item.id}
+                  className={`nav-item ${active ? "active" : ""}`}
+                  onClick={() => onSelect(item.id)}
+                  aria-current={active ? "page" : undefined}
+                  title={collapsed ? item.label : undefined}
+                >
+                  <Icon size={17} strokeWidth={1.8} />
+                  {!collapsed && <span className="nav-label">{item.label}</span>}
+                  {!collapsed && badge && <span className={`nav-badge ${gameActive ? "nav-badge-live" : ""}`}>{badge}</span>}
+                </button>
+              );
+            })}
+          </section>
+        ))}
       </nav>
 
-      <div
-        style={{
-          borderTop: "1px solid var(--border)",
-          paddingTop: 12,
-          display: "flex",
-          flexDirection: "column",
-          gap: 8,
-        }}
-      >
+      <div className="sidebar-footer">
         {isElevated ? (
-          <div className="pill green" style={{ justifyContent: "center", padding: "6px 10px" }}>
-            <ShieldCheck size={14} />
-            Modo Administrador
+          <div className="admin-status" title="Modo Administrador ativo">
+            <ShieldCheck size={16} />
+            {!collapsed && <span>Modo Administrador</span>}
           </div>
         ) : (
           <button
-            className="btn btn-amber"
-            style={{ width: "100%" }}
+            className="btn btn-admin"
             onClick={onElevate}
-            title="Reinicia elevado para liberar instalação de drivers, QoS, SFC/DISM e limpeza de sistema"
+            title="Reinicia elevado para liberar ações administrativas"
           >
-            <ShieldAlert size={14} />
-            Elevar para Admin
+            <ShieldAlert size={15} />
+            {!collapsed && <span>Elevar para Admin</span>}
           </button>
         )}
-        <div style={{ fontSize: 10.5, color: "var(--text-dim)", textAlign: "center" }}>
-          Fechar no [X] mantém na bandeja
-        </div>
+        {!collapsed && <div className="sidebar-hint"><HardDrive size={12} /> Fechar no X mantém o app na bandeja</div>}
       </div>
     </aside>
   );
