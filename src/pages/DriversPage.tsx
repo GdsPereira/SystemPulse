@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, formatBytes } from "../lib/tauri";
-import type { DriverSuiteSnapshot } from "../types";
+import type { DriverSuiteSnapshot, PnpDeviceInfo } from "../types";
 
 interface DriversPageProps {
   isElevated: boolean;
@@ -21,6 +21,7 @@ export function DriversPage({ isElevated }: DriversPageProps) {
   const [loading, setLoading] = useState(false);
   const [searchingWua, setSearchingWua] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [exportingDeviceId, setExportingDeviceId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [selectedUpdateIds, setSelectedUpdateIds] = useState<string[]>([]);
@@ -88,20 +89,21 @@ export function DriversPage({ isElevated }: DriversPageProps) {
     }
   };
 
-  const handleExportDevice = async (idx: number) => {
-    if (!snap) return;
-    const d = snap.devices[idx];
+  const handleExportDevice = async (device: PnpDeviceInfo) => {
+    setExportingDeviceId(device.id);
     try {
       const m = await api.exportDriverBackup({
-        deviceName: d.name,
-        hardwareId: d.hardware_ids[0] ?? "",
-        infName: d.inf_name,
-        driverVersion: d.driver_version,
-        driverDate: d.driver_date,
+        deviceName: device.name,
+        hardwareId: device.hardware_ids[0] ?? "",
+        infName: device.inf_name,
+        driverVersion: device.driver_version,
+        driverDate: device.driver_date,
       });
       setStatusMsg(`Backup salvo em Centro de Resgate: ${m.device_name} (${m.inf_name})`);
     } catch (e) {
       setStatusMsg(String(e));
+    } finally {
+      setExportingDeviceId((prev) => (prev === device.id ? null : prev));
     }
   };
 
@@ -328,7 +330,7 @@ export function DriversPage({ isElevated }: DriversPageProps) {
                 </tr>
               </thead>
               <tbody>
-                {filteredDevices.map((d, idx) => (
+                {filteredDevices.map((d) => (
                   <tr key={d.id}>
                     <td>
                       {d.status === "problem" ? (
@@ -359,9 +361,11 @@ export function DriversPage({ isElevated }: DriversPageProps) {
                         <button
                           className="btn"
                           style={{ padding: "4px 8px", fontSize: 11.5 }}
-                          onClick={() => handleExportDevice(idx)}
+                          disabled={exportingDeviceId === d.id}
+                          onClick={() => handleExportDevice(d)}
                         >
-                          <Archive size={12} /> Exportar .INF
+                          <Archive size={12} />{" "}
+                          {exportingDeviceId === d.id ? "Exportando..." : "Exportar .INF"}
                         </button>
                       ) : (
                         <span className="card-sub">In-box MS</span>
