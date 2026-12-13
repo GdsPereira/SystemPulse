@@ -1,13 +1,32 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::PathBuf;
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 
+fn parse_output_arg(args: &[String]) -> Option<PathBuf> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--output" {
+            return iter.next().map(PathBuf::from);
+        }
+        if let Some(value) = arg.strip_prefix("--output=") {
+            if !value.is_empty() {
+                return Some(PathBuf::from(value));
+            }
+        }
+    }
+    None
+}
+
 fn main() {
+    let app_dir = pulse_safety::snapshot::SnapshotManager::default_app_dir();
+    systempulse_lib::init_logging(&app_dir);
+    systempulse_lib::install_panic_hook(app_dir.clone());
+
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--scheduled-maintenance") {
         let report = pulse_cleaner::run_scheduled_user_temp_cleanup();
-        let app_dir = pulse_safety::snapshot::SnapshotManager::default_app_dir();
-        let _ = pulse_safety::change_history::record_change(
+        if let Err(err) = pulse_safety::change_history::record_change(
             &app_dir,
             "scheduled_maintenance",
             &format!(
@@ -17,7 +36,9 @@ fn main() {
             true,
             false,
             None,
-        );
+        ) {
+            tracing::warn!("Failed to record scheduled maintenance change history: {err}");
+        }
         println!(
             "{}",
             serde_json::to_string(&report).unwrap_or_else(|_| "{}".into())
@@ -74,19 +95,37 @@ fn main() {
         match systempulse_lib::run_self_test() {
             Ok(json) => {
                 println!("{json}");
-                let written_near_exe = std::env::current_exe()
-                    .ok()
-                    .and_then(|exe| exe.parent().map(|dir| dir.join("self_test_report.json")))
-                    .map(|path| std::fs::write(&path, &json).is_ok())
-                    .unwrap_or(false);
-                if !written_near_exe {
-                    let fallback = pulse_safety::snapshot::SnapshotManager::default_app_dir()
-                        .join("self_test_report.json");
-                    let _ = std::fs::write(fallback, &json);
+                let report_path = parse_output_arg(&args)
+                    .unwrap_or_else(|| app_dir.join("reports").join("self_test_report.json"));
+                if let Some(parent) = report_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        if let Err(err) = std::fs::create_dir_all(parent) {
+                            tracing::error!(
+                                path = %parent.display(),
+                                "Failed to create self-test report directory: {err}"
+                            );
+                        }
+                    }
+                }
+                if let Err(err) = std::fs::write(&report_path, &json) {
+                    tracing::error!(
+                        path = %report_path.display(),
+                        "Failed to write self-test report: {err}"
+                    );
+                    eprintln!(
+                        "SELF-TEST WARNING: failed to write report to {}: {err}",
+                        report_path.display()
+                    );
+                } else {
+                    tracing::info!(
+                        path = %report_path.display(),
+                        "Wrote self-test report"
+                    );
                 }
                 std::process::exit(0);
             }
             Err(err) => {
+                tracing::error!("Self-test failed: {err}");
                 eprintln!("SELF-TEST ERROR: {err}");
                 std::process::exit(1);
             }
@@ -94,4 +133,36 @@ fn main() {
     }
 
     systempulse_lib::run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_output_arg_supports_space_and_equals_forms() {
+        let args_space = vec![
+            "systempulse.exe".to_string(),
+            "--self-test".to_string(),
+            "--output".to_string(),
+            r"C:\Temp\report.json".to_string(),
+        ];
+        assert_eq!(
+            parse_output_arg(&args_space),
+            Some(PathBuf::from(r"C:\Temp\report.json"))
+        );
+
+        let args_eq = vec![
+            "systempulse.exe".to_string(),
+            "--self-test".to_string(),
+            "--output=custom_report.json".to_string(),
+        ];
+        assert_eq!(
+            parse_output_arg(&args_eq),
+            Some(PathBuf::from("custom_report.json"))
+        );
+
+        let args_none = vec!["systempulse.exe".to_string(), "--self-test".to_string()];
+        assert_eq!(parse_output_arg(&args_none), None);
+    }
 }
