@@ -1,11 +1,11 @@
 pub mod startup;
 pub mod tweaks;
 
-use serde::{Deserialize, Serialize};
 use pulse_common::{decode_windows_output, hidden_command};
+use serde::{Deserialize, Serialize};
 use startup::{list_startup_items, StartupItem};
-use tweaks::{list_system_tweaks, SystemTweakItem};
 use sysinfo::System;
+use tweaks::{list_system_tweaks, SystemTweakItem};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TunerOverview {
@@ -37,7 +37,9 @@ pub fn get_performance_overview() -> PerformanceOverview {
                 .map(|line| line.trim().trim_start_matches('\u{feff}').to_string())
                 .filter(|line| {
                     !line.is_empty()
-                        && !line.to_ascii_lowercase().contains("no running distributions")
+                        && !line
+                            .to_ascii_lowercase()
+                            .contains("no running distributions")
                         && !line.to_ascii_lowercase().contains("nenhuma distribuição")
                 })
                 .collect();

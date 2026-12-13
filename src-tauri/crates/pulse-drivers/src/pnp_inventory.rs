@@ -5,9 +5,9 @@ use windows::core::PCWSTR;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_DevNode_Status, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
     SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW, CM_DEVNODE_STATUS_FLAGS, CM_PROB,
-    DIGCF_ALLCLASSES, DIGCF_PRESENT, DN_HAS_PROBLEM, HDEVINFO, SPDRP_CLASS, SPDRP_COMPATIBLEIDS, SPDRP_DEVICEDESC,
-    SPDRP_DRIVER, SPDRP_FRIENDLYNAME, SPDRP_HARDWAREID, SPDRP_MFG, SP_DEVINFO_DATA,
-    SETUP_DI_REGISTRY_PROPERTY,
+    DIGCF_ALLCLASSES, DIGCF_PRESENT, DN_HAS_PROBLEM, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY,
+    SPDRP_CLASS, SPDRP_COMPATIBLEIDS, SPDRP_DEVICEDESC, SPDRP_DRIVER, SPDRP_FRIENDLYNAME,
+    SPDRP_HARDWAREID, SPDRP_MFG, SP_DEVINFO_DATA,
 };
 use windows::Win32::System::Registry::{
     RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
@@ -93,8 +93,10 @@ fn get_dev_prop_string(
         .is_ok()
         {
             let u16s: Vec<u16> = buf
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_le_bytes(c))
                 .collect();
             let end = u16s.iter().position(|&c| c == 0).unwrap_or(u16s.len());
             let s = String::from_utf16_lossy(&u16s[..end]).trim().to_string();
@@ -137,8 +139,10 @@ fn get_dev_prop_multi_sz(
         .is_ok()
         {
             let u16s: Vec<u16> = buf
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_le_bytes(c))
                 .collect();
             return u16s
                 .split(|&c| c == 0)
@@ -168,7 +172,7 @@ fn read_reg_str(hkey: HKEY, val_name: &str) -> Option<String> {
         {
             return None;
         }
-        let mut buf = vec![0u16; (size as usize + 1) / 2];
+        let mut buf = vec![0u16; (size as usize).div_ceil(2)];
         if RegQueryValueExW(
             hkey,
             PCWSTR(wname.as_ptr()),
@@ -194,8 +198,14 @@ fn read_driver_class_metadata(driver_key: &str) -> (String, String, String, Stri
     let wsub = to_wide_null(&sub);
     unsafe {
         let mut hkey = HKEY::default();
-        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(wsub.as_ptr()), 0, KEY_READ, &mut hkey)
-            .is_err()
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(wsub.as_ptr()),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_err()
         {
             return (String::new(), String::new(), String::new(), String::new());
         }
@@ -211,13 +221,23 @@ fn read_driver_class_metadata(driver_key: &str) -> (String, String, String, Stri
 pub fn classify_device(class_name: &str, dev_name: &str) -> DeviceCategory {
     let c = class_name.to_ascii_lowercase();
     let n = dev_name.to_ascii_lowercase();
-    if c == "display" || n.contains("geforce") || n.contains("radeon") || n.contains("uhd graphics") {
+    if c == "display" || n.contains("geforce") || n.contains("radeon") || n.contains("uhd graphics")
+    {
         DeviceCategory::Gpu
-    } else if c == "net" || n.contains("wi-fi") || n.contains("ethernet") || n.contains("realtek gaming") {
+    } else if c == "net"
+        || n.contains("wi-fi")
+        || n.contains("ethernet")
+        || n.contains("realtek gaming")
+    {
         DeviceCategory::Network
     } else if c == "media" || c == "audioendpoint" || n.contains("audio") || n.contains("sound") {
         DeviceCategory::Audio
-    } else if c == "hdc" || c == "scsiadapter" || c == "diskdrive" || c == "system" && (n.contains("chipset") || n.contains("pci express") || n.contains("sata")) {
+    } else if c == "hdc"
+        || c == "scsiadapter"
+        || c == "diskdrive"
+        || c == "system"
+            && (n.contains("chipset") || n.contains("pci express") || n.contains("sata"))
+    {
         DeviceCategory::StorageChipset
     } else if c == "usb" || c == "hidclass" || c == "bluetooth" {
         DeviceCategory::UsbPeripheral
@@ -296,27 +316,23 @@ pub fn enumerate_pnp_devices() -> Vec<PnpDeviceInfo> {
                 get_dev_prop_string(dev_info, &dev_data, SPDRP_MFG).unwrap_or_default();
             let driver_key =
                 get_dev_prop_string(dev_info, &dev_data, SPDRP_DRIVER).unwrap_or_default();
-            let (driver_version, driver_date, provider_name, inf_name) =
-                if !driver_key.is_empty() {
-                    read_driver_class_metadata(&driver_key)
-                } else {
-                    (String::new(), String::new(), String::new(), String::new())
-                };
+            let (driver_version, driver_date, provider_name, inf_name) = if !driver_key.is_empty() {
+                read_driver_class_metadata(&driver_key)
+            } else {
+                (String::new(), String::new(), String::new(), String::new())
+            };
 
             let mut status_flags = CM_DEVNODE_STATUS_FLAGS(0);
             let mut prob_code = CM_PROB(0);
-            let problem_code = if CM_Get_DevNode_Status(
-                &mut status_flags,
-                &mut prob_code,
-                dev_data.DevInst,
-                0,
-            ) == windows::Win32::Devices::DeviceAndDriverInstallation::CR_SUCCESS
-                && (status_flags.0 & DN_HAS_PROBLEM.0) != 0
-            {
-                Some(prob_code.0)
-            } else {
-                None
-            };
+            let problem_code =
+                if CM_Get_DevNode_Status(&mut status_flags, &mut prob_code, dev_data.DevInst, 0)
+                    == windows::Win32::Devices::DeviceAndDriverInstallation::CR_SUCCESS
+                    && (status_flags.0 & DN_HAS_PROBLEM.0) != 0
+                {
+                    Some(prob_code.0)
+                } else {
+                    None
+                };
 
             let is_oem_inf = inf_name.to_ascii_lowercase().starts_with("oem");
             let category = classify_device(&class_name, &name);

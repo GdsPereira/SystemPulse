@@ -49,7 +49,9 @@ pub fn set_logon_autostart(enable: bool) -> Result<(), String> {
             .output();
         let _ = set_run_at_startup(false);
         if is_logon_autostart_enabled() {
-            return Err("Não foi possível remover a inicialização automática do SystemPulse.".into());
+            return Err(
+                "Não foi possível remover a inicialização automática do SystemPulse.".into(),
+            );
         }
         return Ok(());
     }
@@ -212,7 +214,13 @@ pub async fn initialize_daemon_async(daemon: Arc<Mutex<GameBoostDaemon>>) {
         let mmcss_active = network::is_mmcss_unthrottled();
         let (initial_gpu, _) = gpu::query_gpu_snapshot();
 
-        (recovered, run_at_startup, dns_servers, mmcss_active, initial_gpu)
+        (
+            recovered,
+            run_at_startup,
+            dns_servers,
+            mmcss_active,
+            initial_gpu,
+        )
     })
     .await;
 
@@ -294,25 +302,27 @@ pub fn enter_gaming_mode(
     if d.config.auto_power_plan {
         let _ = governor::activate_high_performance_power_plan(&mut d.snapshot);
     }
-    if d.config.auto_qos_dscp && is_elevated() {
-        if network::apply_game_qos(&exe_name, &mut d.snapshot).is_ok() {
-            d.network.qos_active = true;
-        }
+    if d.config.auto_qos_dscp
+        && is_elevated()
+        && network::apply_game_qos(&exe_name, &mut d.snapshot).is_ok()
+    {
+        d.network.qos_active = true;
     }
-    if d.config.auto_pause_updates && is_elevated() {
-        if network::pause_update_services(&mut d.snapshot).is_ok() {
-            d.network.updates_paused = true;
-        }
+    if d.config.auto_pause_updates
+        && is_elevated()
+        && network::pause_update_services(&mut d.snapshot).is_ok()
+    {
+        d.network.updates_paused = true;
     }
-    if d.config.auto_mmcss && is_elevated() {
-        if network::apply_mmcss_tuning(&mut d.snapshot).is_ok() {
-            d.network.mmcss_active = true;
-        }
+    if d.config.auto_mmcss && is_elevated() && network::apply_mmcss_tuning(&mut d.snapshot).is_ok()
+    {
+        d.network.mmcss_active = true;
     }
-    if d.config.wifi_scan_suppression_opt_in && is_elevated() {
-        if network::set_wifi_scan_suppression(true, &mut d.snapshot).is_ok() {
-            d.network.wifi_scan_suppressed = true;
-        }
+    if d.config.wifi_scan_suppression_opt_in
+        && is_elevated()
+        && network::set_wifi_scan_suppression(true, &mut d.snapshot).is_ok()
+    {
+        d.network.wifi_scan_suppressed = true;
     }
 
     d.last_status_message = Some(format!(
@@ -345,7 +355,8 @@ pub fn exit_gaming_mode(d: &mut GameBoostDaemon) {
         d.snapshot.append_history(report);
     }
 
-    d.last_status_message = Some("Sessão encerrada. Prioridades, energia e rede restauradas.".into());
+    d.last_status_message =
+        Some("Sessão encerrada. Prioridades, energia e rede restauradas.".into());
 }
 
 pub fn set_turbo_profile(d: &mut GameBoostDaemon, profile: TurboProfile) {
@@ -366,15 +377,19 @@ pub fn set_turbo_profile(d: &mut GameBoostDaemon, profile: TurboProfile) {
 
     match profile {
         TurboProfile::Gaming => {
-            d.last_status_message = Some("Perfil Turbo: Modo Jogo (detecção automática ativa).".into());
+            d.last_status_message =
+                Some("Perfil Turbo: Modo Jogo (detecção automática ativa).".into());
         }
         TurboProfile::WorkFocus => {
             d.mode = GameModeState::WorkFocus;
-            d.last_status_message = Some("Perfil Turbo: Modo Trabalho/Silencioso (contendo apenas atualizadores).".into());
+            d.last_status_message = Some(
+                "Perfil Turbo: Modo Trabalho/Silencioso (contendo apenas atualizadores).".into(),
+            );
         }
         TurboProfile::Passive => {
             d.mode = GameModeState::Idle;
-            d.last_status_message = Some("Perfil Turbo: Passivo (apenas monitoramento leve).".into());
+            d.last_status_message =
+                Some("Perfil Turbo: Passivo (apenas monitoramento leve).".into());
         }
     }
 }
@@ -443,12 +458,10 @@ pub fn run_background_tick(
                         &d.config.custom_games,
                     )
                     && (m.cpu_pct >= 2.0 || m.disk_kbps >= 256.0)
-                {
-                    if governor::contain_process(m.pid, &m.exe_name, bg_mask, &mut d.snapshot)
+                    && governor::contain_process(m.pid, &m.exe_name, bg_mask, &mut d.snapshot)
                         .is_ok()
-                    {
-                        d.contained_pids.insert(m.pid);
-                    }
+                {
+                    d.contained_pids.insert(m.pid);
                 }
             }
         }
@@ -462,7 +475,10 @@ pub fn run_background_tick(
             );
 
             match (d.mode.clone(), detected) {
-                (GameModeState::Idle | GameModeState::WorkFocus, Some((pid, exe, path, manual))) => {
+                (
+                    GameModeState::Idle | GameModeState::WorkFocus,
+                    Some((pid, exe, path, manual)),
+                ) => {
                     d.mode = GameModeState::Idle;
                     enter_gaming_mode(d, pid, exe, path, manual);
                 }
@@ -512,14 +528,17 @@ pub fn run_background_tick(
                         }
                         if !d.contained_pids.contains(&m.pid)
                             && (m.cpu_pct >= cpu_thresh || m.impact_score >= impact_thresh)
+                            && governor::contain_process(
+                                m.pid,
+                                &m.exe_name,
+                                bg_mask,
+                                &mut d.snapshot,
+                            )
+                            .is_ok()
                         {
-                            if governor::contain_process(m.pid, &m.exe_name, bg_mask, &mut d.snapshot)
-                                .is_ok()
-                            {
-                                d.contained_pids.insert(m.pid);
-                                if let Some(ref mut sess) = d.session {
-                                    sess.total_contained_actions += 1;
-                                }
+                            d.contained_pids.insert(m.pid);
+                            if let Some(ref mut sess) = d.session {
+                                sess.total_contained_actions += 1;
                             }
                         }
                     }
@@ -548,10 +567,9 @@ pub fn run_background_tick(
                                     &d.config.user_whitelist,
                                     &d.config.custom_games,
                                 )
+                                && governor::smart_trim_process_ram(m.pid)
                             {
-                                if governor::smart_trim_process_ram(m.pid) {
-                                    d.trimmed_pids.insert(m.pid);
-                                }
+                                d.trimmed_pids.insert(m.pid);
                             }
                         }
                         d.last_trim_at = Some(Instant::now());
@@ -580,10 +598,8 @@ mod tests {
 
     #[test]
     fn daemon_new_at_is_fast_and_starts_idle() {
-        let dir = std::env::temp_dir().join(format!(
-            "systempulse_daemon_test_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("systempulse_daemon_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let started = Instant::now();
         let daemon = GameBoostDaemon::new_at(dir.clone());

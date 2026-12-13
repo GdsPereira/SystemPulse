@@ -74,10 +74,7 @@ fn parse_updates_list(raw: &str) -> Result<Vec<WindowsUpdateItem>, String> {
         .map_err(|e| format!("Resposta do Windows Update inválida: {e}"))?;
     match value {
         serde_json::Value::Null => Ok(Vec::new()),
-        serde_json::Value::Array(items) => items
-            .into_iter()
-            .map(normalize_update_item)
-            .collect(),
+        serde_json::Value::Array(items) => items.into_iter().map(normalize_update_item).collect(),
         obj @ serde_json::Value::Object(_) => Ok(vec![normalize_update_item(obj)?]),
         _ => Err("Resposta do Windows Update inválida: formato JSON inesperado.".into()),
     }

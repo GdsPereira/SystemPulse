@@ -74,8 +74,12 @@ struct StagingGuard {
 
 impl StagingGuard {
     fn new(dir: PathBuf) -> Result<Self, String> {
-        fs::create_dir_all(&dir)
-            .map_err(|e| format!("Falha ao criar diretório de staging '{}': {e}", dir.display()))?;
+        fs::create_dir_all(&dir).map_err(|e| {
+            format!(
+                "Falha ao criar diretório de staging '{}': {e}",
+                dir.display()
+            )
+        })?;
         Ok(Self { dir })
     }
 
@@ -105,7 +109,10 @@ pub fn install_wua_drivers_safely(
     app_data_dir: &Path,
 ) -> Result<DriverInstallResult, String> {
     if !is_elevated() {
-        return Err("Instalar drivers requer privilégios de Administrador. Clique em 'Elevar Admin'.".into());
+        return Err(
+            "Instalar drivers requer privilégios de Administrador. Clique em 'Elevar Admin'."
+                .into(),
+        );
     }
     if update_ids.is_empty() {
         return Err("Nenhum driver selecionado para instalação.".into());
@@ -118,15 +125,27 @@ pub fn install_wua_drivers_safely(
     let available = match current_scan {
         WuaSearchOutcome::Ok { updates } => updates,
         WuaSearchOutcome::Unavailable { reason } => {
-            return Err(format!("Não foi possível revalidar a oferta no Windows Update: {reason}"));
+            return Err(format!(
+                "Não foi possível revalidar a oferta no Windows Update: {reason}"
+            ));
         }
     };
     for id in update_ids {
-        let update = available.iter().find(|u| u.update_id.eq_ignore_ascii_case(id));
+        let update = available
+            .iter()
+            .find(|u| u.update_id.eq_ignore_ascii_case(id));
         match update {
             Some(u) if u.match_kind != DriverMatchKind::Unmatched => {}
-            Some(_) => return Err(format!("A oferta {id} não corresponde a um dispositivo local.")),
-            None => return Err(format!("A oferta {id} não está mais disponível no Windows Update.")),
+            Some(_) => {
+                return Err(format!(
+                    "A oferta {id} não corresponde a um dispositivo local."
+                ))
+            }
+            None => {
+                return Err(format!(
+                    "A oferta {id} não está mais disponível no Windows Update."
+                ))
+            }
         }
     }
 
@@ -153,7 +172,10 @@ pub fn install_wua_drivers_safely(
                 ) {
                     Ok(m) => {
                         backups_exported += 1;
-                        messages.push(format!("Backup exportado: {} ({})", m.device_name, m.inf_name));
+                        messages.push(format!(
+                            "Backup exportado: {} ({})",
+                            m.device_name, m.inf_name
+                        ));
                     }
                     Err(e) => {
                         messages.push(format!("Aviso de backup ({}): {e}", dev.inf_name));
@@ -355,9 +377,10 @@ fn is_windows_update_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
         && [8, 13, 18, 23].iter().all(|&i| bytes[i] == b'-')
-        && bytes.iter().enumerate().all(|(i, b)| {
-            [8, 13, 18, 23].contains(&i) || b.is_ascii_hexdigit()
-        })
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| [8, 13, 18, 23].contains(&i) || b.is_ascii_hexdigit())
 }
 
 fn safe_package_filename(candidate: &DriverCandidate) -> String {
@@ -505,7 +528,9 @@ pub fn map_installer_exit_code(
     detail: &str,
 ) -> Result<bool, String> {
     if timed_out {
-        return Err("Tempo limite excedido durante a execução do instalador de driver.".to_string());
+        return Err(
+            "Tempo limite excedido durante a execução do instalador de driver.".to_string(),
+        );
     }
     match status_code {
         Some(0) => Ok(false),
@@ -636,8 +661,12 @@ pub async fn download_driver_candidate(
     }
 
     validate_official_url(&candidate.download_url)?;
-    fs::create_dir_all(dest_dir)
-        .map_err(|e| format!("Falha ao criar diretório de download '{}': {e}", dest_dir.display()))?;
+    fs::create_dir_all(dest_dir).map_err(|e| {
+        format!(
+            "Falha ao criar diretório de download '{}': {e}",
+            dest_dir.display()
+        )
+    })?;
 
     let filename = safe_package_filename(candidate);
     let dest_path = dest_dir.join(filename);
@@ -773,15 +802,16 @@ pub async fn install_driver_candidate_with_devices(
                         ));
                     }
                     Err(e) => {
-                        messages.push(format!("Aviso ao exportar backup OEM ({}): {e}", dev.inf_name));
+                        messages.push(format!(
+                            "Aviso ao exportar backup OEM ({}): {e}",
+                            dev.inf_name
+                        ));
                     }
                 }
             }
 
-            let rp = create_restore_point(&format!(
-                "SystemPulse — Driver {}",
-                candidate.device_name
-            ));
+            let rp =
+                create_restore_point(&format!("SystemPulse — Driver {}", candidate.device_name));
             restore_point_created = rp.created;
             restore_point_message = rp.message.clone();
             messages.push(rp.message.clone());
@@ -820,7 +850,9 @@ pub async fn install_driver_candidate_with_devices(
                     VERIFIED_INSTALLER_TIMEOUT,
                 )?,
                 _ => {
-                    return Err("Configuração de instalação inválida para este candidato.".to_string());
+                    return Err(
+                        "Configuração de instalação inválida para este candidato.".to_string()
+                    );
                 }
             };
 
@@ -874,11 +906,13 @@ mod tests {
     #[test]
     fn parse_wua_install_succeeded_with_errors_partial_and_zero() {
         let partial = r#"{"installed":1,"dlResultCode":2,"resultCode":3,"reboot":false,"msg":"1/2 instalados"}"#;
-        let res = parse_wua_install_response(partial).expect("partial install with code 3 should report actual count");
+        let res = parse_wua_install_response(partial)
+            .expect("partial install with code 3 should report actual count");
         assert_eq!(res.installed_count, 1);
 
         let none_installed = r#"{"installed":0,"dlResultCode":2,"resultCode":3,"reboot":false,"msg":"0/2 instalados"}"#;
-        let err = parse_wua_install_response(none_installed).expect_err("0 installed on code 3 must fail");
+        let err = parse_wua_install_response(none_installed)
+            .expect_err("0 installed on code 3 must fail");
         assert!(err.contains("ResultCode=3"));
     }
 
@@ -910,7 +944,8 @@ mod tests {
 
     #[test]
     fn parse_wua_install_no_pending_updates() {
-        let raw = r#"{"installed":0,"reboot":false,"msg":"Nenhuma atualização pendente encontrada."}"#;
+        let raw =
+            r#"{"installed":0,"reboot":false,"msg":"Nenhuma atualização pendente encontrada."}"#;
         let res = parse_wua_install_response(raw).expect("0 pending updates should succeed");
         assert_eq!(res.installed_count, 0);
         assert!(!res.reboot_required);
@@ -951,10 +986,8 @@ mod tests {
     fn aborts_and_cleans_staging_before_pnputil_when_trust_fails() {
         use std::sync::atomic::{AtomicBool, Ordering};
 
-        let staging_dir = std::env::temp_dir().join(format!(
-            "sp_staging_trust_abort_{}",
-            std::process::id()
-        ));
+        let staging_dir =
+            std::env::temp_dir().join(format!("sp_staging_trust_abort_{}", std::process::id()));
         let guard = StagingGuard::new(staging_dir.clone()).unwrap();
         let fake_cab = guard.path().join("untrusted.cab");
         fs::write(&fake_cab, b"unsigned fake cab bytes").unwrap();
@@ -978,8 +1011,8 @@ mod tests {
 
     #[test]
     fn maps_installer_exit_codes_0_and_3010_correctly() {
-        assert_eq!(map_installer_exit_code(Some(0), false, "").unwrap(), false);
-        assert_eq!(map_installer_exit_code(Some(3010), false, "").unwrap(), true);
+        assert!(!map_installer_exit_code(Some(0), false, "").unwrap());
+        assert!(map_installer_exit_code(Some(3010), false, "").unwrap());
         assert!(map_installer_exit_code(Some(1603), false, "fatal").is_err());
         assert!(map_installer_exit_code(Some(5), false, "access denied").is_err());
         assert!(map_installer_exit_code(Some(0), true, "").is_err());

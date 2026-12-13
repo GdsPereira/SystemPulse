@@ -59,14 +59,21 @@ impl TrustVerificationReport {
 
 /// Computes the lowercase hex-encoded SHA-256 digest of a file.
 pub fn compute_sha256(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path)
-        .map_err(|e| format!("Falha ao abrir '{}' para cálculo SHA-256: {e}", path.display()))?;
+    let mut file = File::open(path).map_err(|e| {
+        format!(
+            "Falha ao abrir '{}' para cálculo SHA-256: {e}",
+            path.display()
+        )
+    })?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| format!("Falha ao ler '{}' para cálculo SHA-256: {e}", path.display()))?;
+        let n = file.read(&mut buf).map_err(|e| {
+            format!(
+                "Falha ao ler '{}' para cálculo SHA-256: {e}",
+                path.display()
+            )
+        })?;
         if n == 0 {
             break;
         }
@@ -113,7 +120,10 @@ pub fn verify_authenticode_winverifytrust(path: &Path) -> TrustVerificationRepor
             status: TrustStatus::Error,
             signer: None,
             win_status_code: -1,
-            detail: format!("Arquivo não encontrado para verificação de assinatura: {}", path.display()),
+            detail: format!(
+                "Arquivo não encontrado para verificação de assinatura: {}",
+                path.display()
+            ),
         };
     }
 
@@ -178,8 +188,7 @@ fn report_from_status_code(code: i32) -> TrustVerificationReport {
             status: TrustStatus::Untrusted,
             signer: None,
             win_status_code: code,
-            detail: "Certificado explicitamente revogado/desconfiado pelo Windows."
-                .to_string(),
+            detail: "Certificado explicitamente revogado/desconfiado pelo Windows.".to_string(),
         },
         TRUST_E_SUBJECT_NOT_TRUSTED_CODE | CERT_E_UNTRUSTEDROOT_CODE => TrustVerificationReport {
             status: TrustStatus::Untrusted,
@@ -261,14 +270,8 @@ fn verify_catalog_signature(path: &Path) -> Option<(i32, String)> {
 
     unsafe {
         let mut cat_admin: isize = 0;
-        if CryptCATAdminAcquireContext2(
-            &mut cat_admin,
-            None,
-            PCWSTR(hash_alg.as_ptr()),
-            None,
-            0,
-        )
-        .is_err()
+        if CryptCATAdminAcquireContext2(&mut cat_admin, None, PCWSTR(hash_alg.as_ptr()), None, 0)
+            .is_err()
         {
             return None;
         }
@@ -300,12 +303,7 @@ fn verify_catalog_signature(path: &Path) -> Option<(i32, String)> {
             }
             hash.truncate(hash_len as usize);
 
-            let cat_info_handle = CryptCATAdminEnumCatalogFromHash(
-                cat_admin,
-                &hash,
-                0,
-                None,
-            );
+            let cat_info_handle = CryptCATAdminEnumCatalogFromHash(cat_admin, &hash, 0, None);
             if cat_info_handle == 0 {
                 return None;
             }
@@ -314,7 +312,8 @@ fn verify_catalog_signature(path: &Path) -> Option<(i32, String)> {
                 cbStruct: std::mem::size_of::<CATALOG_INFO>() as u32,
                 wszCatalogFile: [0u16; 260],
             };
-            let got_info = CryptCATCatalogInfoFromContext(cat_info_handle, &mut cat_info, 0).is_ok();
+            let got_info =
+                CryptCATCatalogInfoFromContext(cat_info_handle, &mut cat_info, 0).is_ok();
             let _ = CryptCATAdminReleaseCatalogContext(cat_admin, cat_info_handle, 0);
             if !got_info {
                 return None;
@@ -355,9 +354,7 @@ fn verify_catalog_signature(path: &Path) -> Option<(i32, String)> {
                 dwUIChoice: WTD_UI_NONE,
                 fdwRevocationChecks: WTD_REVOKE_NONE,
                 dwUnionChoice: WTD_CHOICE_CATALOG,
-                Anonymous: WINTRUST_DATA_0 {
-                    pCatalog: &mut wci,
-                },
+                Anonymous: WINTRUST_DATA_0 { pCatalog: &mut wci },
                 dwStateAction: WTD_STATEACTION_VERIFY,
                 hWVTStateData: HANDLE::default(),
                 pwszURLReference: PWSTR::null(),

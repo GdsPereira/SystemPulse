@@ -359,11 +359,7 @@ pub fn list_system_tweaks() -> Vec<SystemTweakItem> {
     ]
 }
 
-pub fn apply_system_tweak(
-    id: &str,
-    enable: bool,
-    app_data_dir: &Path,
-) -> Result<String, String> {
+pub fn apply_system_tweak(id: &str, enable: bool, app_data_dir: &Path) -> Result<String, String> {
     let reg_mgr = RegBackupManager::new(app_data_dir);
     match id {
         "power_plan_high" => {
@@ -486,7 +482,10 @@ pub fn apply_system_tweak(
                     .output()
                     .map_err(|e| format!("Falha ao executar sc config SysMain: {e}"))?;
                 if !sc_out.status.success() {
-                    return Err(format_cmd_error("sc config SysMain start= disabled", &sc_out));
+                    return Err(format_cmd_error(
+                        "sc config SysMain start= disabled",
+                        &sc_out,
+                    ));
                 }
                 Ok("Serviço SysMain parado e desativado.".into())
             } else {
@@ -622,12 +621,18 @@ Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced) *
             Some(2),
             "The SysMain service is not started.\nMore help is available by typing NET HELPMSG 3521."
         ));
-        assert!(!is_net_already_stopped(Some(5), "System error 5 has occurred. Access is denied."));
+        assert!(!is_net_already_stopped(
+            Some(5),
+            "System error 5 has occurred. Access is denied."
+        ));
 
         assert!(is_net_already_started(
             Some(2),
             "The requested service has already been started.\nNET HELPMSG 2182."
         ));
-        assert!(!is_net_already_started(Some(2), "The service name is invalid."));
+        assert!(!is_net_already_started(
+            Some(2),
+            "The service name is invalid."
+        ));
     }
 }

@@ -157,7 +157,8 @@ where
     let backup_dir = app_data_dir.to_path_buf();
     let disk_and_backups_fut = tokio::task::spawn_blocking(move || {
         let free_c = system_drive_free_pct();
-        let reg_backups = pulse_safety::reg_backup::RegBackupManager::new(&backup_dir).list_backups();
+        let reg_backups =
+            pulse_safety::reg_backup::RegBackupManager::new(&backup_dir).list_backups();
         let drv_backups =
             pulse_safety::driver_backup::DriverBackupManager::new(&backup_dir).list_backups();
         (free_c, !reg_backups.is_empty() || !drv_backups.is_empty())

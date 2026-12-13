@@ -145,7 +145,9 @@ impl RegBackupManager {
             .output()
             .map_err(|e| format!("Falha ao executar reg import: {e}"))?;
         if out.status.success() {
-            Ok(format!("Backup de registro '{safe_id}' restaurado com sucesso."))
+            Ok(format!(
+                "Backup de registro '{safe_id}' restaurado com sucesso."
+            ))
         } else {
             Err(format!(
                 "Erro ao importar registro (pode exigir Admin): {}",

@@ -48,8 +48,7 @@ pub fn init_logging(app_dir: &Path) {
 
     let file_appender = tracing_appender::rolling::daily(&logs_dir, "systempulse.log");
     let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
-    let env_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
     if tracing_subscriber::fmt()
         .with_env_filter(env_filter)
@@ -103,10 +102,7 @@ pub fn install_panic_hook(app_dir: PathBuf) {
                     .open(&crash_log)
                 {
                     let timestamp = chrono::Utc::now().to_rfc3339();
-                    let _ = writeln!(
-                        file,
-                        "[{timestamp}] PANIC at {location}: {payload}"
-                    );
+                    let _ = writeln!(file, "[{timestamp}] PANIC at {location}: {payload}");
                 }
             }
 
@@ -177,7 +173,19 @@ fn is_path_boundary(byte: Option<u8>) -> bool {
         None => true,
         Some(b) => matches!(
             b,
-            b'\\' | b'/' | b'"' | b'\'' | b' ' | b'\t' | b'\r' | b'\n' | b',' | b';' | b')' | b']' | b'}'
+            b'\\'
+                | b'/'
+                | b'"'
+                | b'\''
+                | b' '
+                | b'\t'
+                | b'\r'
+                | b'\n'
+                | b','
+                | b';'
+                | b')'
+                | b']'
+                | b'}'
         ),
     }
 }
@@ -562,30 +570,27 @@ pub fn run() {
                         let d = Arc::clone(&tray_daemon);
                         let c = Arc::clone(&tray_cache);
                         tauri::async_runtime::spawn(async move {
-                            if let Err(err) = tokio::task::spawn_blocking(move || {
-                                match d.lock() {
-                                    Ok(mut guard) => {
-                                        if guard.mode == GameModeState::Gaming {
-                                            guard.manual_override = None;
-                                            exit_gaming_mode(&mut guard);
-                                        } else {
-                                            guard.manual_override =
-                                                Some("Modo Jogo Manual".into());
-                                            enter_gaming_mode(
-                                                &mut guard,
-                                                None,
-                                                "Modo Jogo Manual".into(),
-                                                None,
-                                                true,
-                                            );
-                                        }
-                                        refresh_cached_snapshot(&c, &guard);
-                                    }
-                                    Err(err) => {
-                                        tracing::error!(
-                                            "Daemon mutex poisoned in tray toggle_game: {err}"
+                            if let Err(err) = tokio::task::spawn_blocking(move || match d.lock() {
+                                Ok(mut guard) => {
+                                    if guard.mode == GameModeState::Gaming {
+                                        guard.manual_override = None;
+                                        exit_gaming_mode(&mut guard);
+                                    } else {
+                                        guard.manual_override = Some("Modo Jogo Manual".into());
+                                        enter_gaming_mode(
+                                            &mut guard,
+                                            None,
+                                            "Modo Jogo Manual".into(),
+                                            None,
+                                            true,
                                         );
                                     }
+                                    refresh_cached_snapshot(&c, &guard);
+                                }
+                                Err(err) => {
+                                    tracing::error!(
+                                        "Daemon mutex poisoned in tray toggle_game: {err}"
+                                    );
                                 }
                             })
                             .await
@@ -664,13 +669,12 @@ pub fn run() {
 
                 loop {
                     let ping_ms = network::probe_latency_ms("1.1.1.1", 1000).await;
-                    let (gpu_tel, gpu_procs) =
-                        tokio::task::spawn_blocking(gpu::query_gpu_snapshot)
-                            .await
-                            .unwrap_or_else(|err| {
-                                tracing::warn!("GPU telemetry query task failed: {err}");
-                                (GpuTelemetry::default(), HashMap::new())
-                            });
+                    let (gpu_tel, gpu_procs) = tokio::task::spawn_blocking(gpu::query_gpu_snapshot)
+                        .await
+                        .unwrap_or_else(|err| {
+                            tracing::warn!("GPU telemetry query task failed: {err}");
+                            (GpuTelemetry::default(), HashMap::new())
+                        });
                     let d_tick = Arc::clone(&daemon_loop);
                     let c_tick = Arc::clone(&cache_loop);
                     let sleep_ms = tokio::task::spawn_blocking(move || match d_tick.lock() {
@@ -768,7 +772,10 @@ mod tests {
         }
 
         let printing = toolbox["printing"].as_object().unwrap();
-        if printing.get("available").and_then(|v| v.as_bool()).is_none()
+        if printing
+            .get("available")
+            .and_then(|v| v.as_bool())
+            .is_none()
             || printing
                 .get("printers_count")
                 .and_then(|v| v.as_u64())
@@ -778,7 +785,10 @@ mod tests {
         }
 
         let security = toolbox["security"].as_object().unwrap();
-        if security.get("available").and_then(|v| v.as_bool()).is_none()
+        if security
+            .get("available")
+            .and_then(|v| v.as_bool())
+            .is_none()
             || security
                 .get("firewall_profiles_count")
                 .and_then(|v| v.as_u64())
@@ -813,10 +823,7 @@ mod tests {
             redact_user_paths("D:/Users/Charlie/Documents/notes.txt"),
             r"%USERPROFILE%\Documents/notes.txt"
         );
-        assert_eq!(
-            redact_user_paths(r"C:\Users\Alice"),
-            "%USERPROFILE%"
-        );
+        assert_eq!(redact_user_paths(r"C:\Users\Alice"), "%USERPROFILE%");
         assert_eq!(
             redact_user_paths(r"C:\Windows\System32\drivers\etc\hosts"),
             r"C:\Windows\System32\drivers\etc\hosts"
@@ -829,7 +836,8 @@ mod tests {
 
     #[test]
     fn redact_user_paths_preserves_valid_json_escaping() {
-        let raw_json = r#"{"snapshot_path":"C:\\Users\\Alice\\AppData\\Roaming\\SystemPulse\\snapshot.json"}"#;
+        let raw_json =
+            r#"{"snapshot_path":"C:\\Users\\Alice\\AppData\\Roaming\\SystemPulse\\snapshot.json"}"#;
         let redacted = redact_user_paths(raw_json);
         let parsed: serde_json::Value =
             serde_json::from_str(&redacted).expect("Redacted JSON must remain valid JSON");
@@ -846,9 +854,14 @@ mod tests {
             if !trimmed.is_empty() {
                 let sample = format!(r"{trimmed}\AppData\Roaming\SystemPulse\snapshot.json");
                 let redacted = redact_user_paths(&sample);
-                assert_eq!(redacted, r"%USERPROFILE%\AppData\Roaming\SystemPulse\snapshot.json");
+                assert_eq!(
+                    redacted,
+                    r"%USERPROFILE%\AppData\Roaming\SystemPulse\snapshot.json"
+                );
                 assert!(
-                    !redacted.to_ascii_lowercase().contains(&trimmed.to_ascii_lowercase()),
+                    !redacted
+                        .to_ascii_lowercase()
+                        .contains(&trimmed.to_ascii_lowercase()),
                     "Redacted path still leaked USERPROFILE: {redacted}"
                 );
             }

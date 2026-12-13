@@ -201,7 +201,7 @@ pub fn should_poll_dgpu(
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct GpuPollGate {
     pub last_poll: Option<Instant>,
     pub idle_streak: u32,
@@ -211,22 +211,15 @@ pub struct GpuPollGate {
     pub cached_procs: HashMap<u32, (f32, f64)>,
 }
 
-impl Default for GpuPollGate {
-    fn default() -> Self {
-        Self {
-            last_poll: None,
-            idle_streak: 0,
-            gpu_available: None,
-            context: DgpuPollContext::default(),
-            cached_telemetry: GpuTelemetry::default(),
-            cached_procs: HashMap::new(),
-        }
-    }
-}
-
 impl GpuPollGate {
     pub fn should_poll(&self, now: Instant, ctx: DgpuPollContext) -> bool {
-        should_poll_dgpu(self.last_poll, now, ctx, self.idle_streak, self.gpu_available)
+        should_poll_dgpu(
+            self.last_poll,
+            now,
+            ctx,
+            self.idle_streak,
+            self.gpu_available,
+        )
     }
 
     pub fn record_poll(
@@ -336,10 +329,7 @@ pub fn query_gpu_snapshot_with_context(
 }
 
 pub fn query_gpu_snapshot() -> (GpuTelemetry, HashMap<u32, (f32, f64)>) {
-    let ctx = poll_gate()
-        .lock()
-        .map(|g| g.context)
-        .unwrap_or_default();
+    let ctx = poll_gate().lock().map(|g| g.context).unwrap_or_default();
     query_gpu_snapshot_with_context(ctx)
 }
 
@@ -359,7 +349,7 @@ fn read_user_gpu_pref_value(hkey: HKEY, exe_wide: &[u16]) -> Option<String> {
         {
             return None;
         }
-        let mut buf = vec![0u16; (size as usize + 1) / 2];
+        let mut buf = vec![0u16; (size as usize).div_ceil(2)];
         if RegQueryValueExW(
             hkey,
             PCWSTR(exe_wide.as_ptr()),
@@ -415,17 +405,10 @@ pub fn set_app_gpu_preference(
         let previous = read_user_gpu_pref_value(hkey, &exe_wide);
         snapshot.record_gpu_preference_if_unset(clean.to_string(), previous);
 
-        let bytes =
-            std::slice::from_raw_parts(val_wide.as_ptr() as *const u8, val_wide.len() * 2);
-        RegSetValueExW(
-            hkey,
-            PCWSTR(exe_wide.as_ptr()),
-            0,
-            REG_SZ,
-            Some(bytes),
-        )
-        .ok()
-        .map_err(|e| format!("Falha ao gravar preferência de GPU: {e}"))?;
+        let bytes = std::slice::from_raw_parts(val_wide.as_ptr() as *const u8, val_wide.len() * 2);
+        RegSetValueExW(hkey, PCWSTR(exe_wide.as_ptr()), 0, REG_SZ, Some(bytes))
+            .ok()
+            .map_err(|e| format!("Falha ao gravar preferência de GPU: {e}"))?;
     }
 
     let label = if preference == 2 {
@@ -464,13 +447,8 @@ pub fn restore_gpu_preferences(snapshot: &mut SnapshotManager) {
                             val_wide.as_ptr() as *const u8,
                             val_wide.len() * 2,
                         );
-                        let _ = RegSetValueExW(
-                            hkey,
-                            PCWSTR(exe_wide.as_ptr()),
-                            0,
-                            REG_SZ,
-                            Some(bytes),
-                        );
+                        let _ =
+                            RegSetValueExW(hkey, PCWSTR(exe_wide.as_ptr()), 0, REG_SZ, Some(bytes));
                     }
                     None => {
                         let _ = RegDeleteValueW(hkey, PCWSTR(exe_wide.as_ptr()));
@@ -516,8 +494,14 @@ mod tests {
     #[test]
     fn idle_backoff_scales_exponentially_and_caps() {
         assert_eq!(idle_backoff_interval(0, Some(true)), IDLE_DGPU_BASE_BACKOFF);
-        assert_eq!(idle_backoff_interval(1, Some(true)), Duration::from_secs(30));
-        assert_eq!(idle_backoff_interval(2, Some(true)), Duration::from_secs(60));
+        assert_eq!(
+            idle_backoff_interval(1, Some(true)),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            idle_backoff_interval(2, Some(true)),
+            Duration::from_secs(60)
+        );
         assert_eq!(idle_backoff_interval(3, Some(true)), IDLE_DGPU_MAX_BACKOFF);
         assert_eq!(idle_backoff_interval(10, Some(true)), IDLE_DGPU_MAX_BACKOFF);
         assert_eq!(

@@ -39,9 +39,7 @@ pub async fn set_turbo_profile_cmd(
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         set_turbo_profile(&mut guard, profile);
         refresh_cached_snapshot(&cache, &guard);
         Ok(build_dashboard_snapshot(&guard))
@@ -59,9 +57,7 @@ pub async fn toggle_manual_game_mode(
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         if active {
             let label = target_name
                 .unwrap_or_else(|| "Modo Jogo Manual".to_string())
@@ -92,9 +88,7 @@ pub async fn contain_process_now(pid: u32, state: State<'_, AppState>) -> Result
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         let active_pid = guard.active_game.as_ref().and_then(|g| g.pid);
         let self_pid = std::process::id();
         let proc_info = guard
@@ -144,9 +138,7 @@ pub async fn restore_process_now(pid: u32, state: State<'_, AppState>) -> Result
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         let orig = guard
             .snapshot
             .state
@@ -174,9 +166,7 @@ pub async fn update_whitelist(
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         guard.config.user_whitelist = entries
             .into_iter()
             .map(|s| s.trim().to_ascii_lowercase())
@@ -202,9 +192,7 @@ pub async fn add_custom_game(
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         if !guard.config.custom_games.iter().any(|g| g == &clean) {
             guard.config.custom_games.push(clean);
             guard.snapshot.save_config(&guard.config);
@@ -224,9 +212,7 @@ pub async fn remove_custom_game(
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         guard
             .config
             .custom_games
@@ -256,9 +242,7 @@ pub async fn update_config(
         if config.run_at_startup != prev_startup {
             set_logon_autostart(config.run_at_startup)?;
         }
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         guard.config = config;
         guard.snapshot.save_config(&guard.config);
         refresh_cached_snapshot(&cache, &guard);
@@ -282,9 +266,7 @@ pub async fn apply_dns(
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         network::apply_dns_provider(&primary, &secondary, &mut guard.snapshot)?;
         let (_, servers) = network::read_active_dns_servers();
         guard.network.active_dns = servers;
@@ -302,9 +284,7 @@ pub async fn reset_dns(state: State<'_, AppState>) -> Result<String, String> {
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         network::restore_dns(&mut guard.snapshot);
         let (_, servers) = network::read_active_dns_servers();
         guard.network.active_dns = servers;
@@ -326,9 +306,7 @@ pub async fn set_network_feature(
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         match feature.as_str() {
             "mmcss" => {
                 if enable {
@@ -375,9 +353,7 @@ pub async fn trigger_full_rollback(
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         guard.manual_override = None;
         perform_full_rollback(&mut guard);
         guard.last_status_message =
@@ -398,9 +374,7 @@ pub async fn set_gpu_preference(
     let daemon = Arc::clone(&state.daemon);
     let cache = Arc::clone(&state.cached_snapshot);
     tokio::task::spawn_blocking(move || {
-        let mut guard = daemon
-            .lock()
-            .map_err(|_| "Estado bloqueado.".to_string())?;
+        let mut guard = daemon.lock().map_err(|_| "Estado bloqueado.".to_string())?;
         let msg = gpu::set_app_gpu_preference(&exe_path, preference, &mut guard.snapshot)?;
         guard.last_status_message = Some(msg.clone());
         refresh_cached_snapshot(&cache, &guard);

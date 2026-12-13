@@ -3,18 +3,13 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TurboProfile {
+    #[default]
     Gaming,
     WorkFocus,
     Passive,
-}
-
-impl Default for TurboProfile {
-    fn default() -> Self {
-        Self::Gaming
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -217,18 +212,17 @@ impl SnapshotManager {
         original_priority: u32,
         original_affinity: usize,
     ) {
-        if !self.state.throttled_processes.contains_key(&pid) {
-            self.state.throttled_processes.insert(
+        if let std::collections::hash_map::Entry::Vacant(entry) =
+            self.state.throttled_processes.entry(pid)
+        {
+            entry.insert(OriginalProcessState {
                 pid,
-                OriginalProcessState {
-                    pid,
-                    exe_name,
-                    original_priority,
-                    original_affinity,
-                    creation_time,
-                    exe_path,
-                },
-            );
+                exe_name,
+                original_priority,
+                original_affinity,
+                creation_time,
+                exe_path,
+            });
             self.persist();
         }
     }
@@ -322,10 +316,10 @@ impl SnapshotManager {
     }
 
     pub fn record_gpu_preference_if_unset(&mut self, exe_path: String, previous: Option<String>) {
-        if !self.state.original_gpu_preferences.contains_key(&exe_path) {
-            self.state
-                .original_gpu_preferences
-                .insert(exe_path, previous);
+        if let std::collections::hash_map::Entry::Vacant(entry) =
+            self.state.original_gpu_preferences.entry(exe_path)
+        {
+            entry.insert(previous);
             self.persist();
         }
     }
@@ -431,9 +425,11 @@ mod tests {
         let dir = temp_test_dir("config");
         let mgr = SnapshotManager::new_at(dir.clone());
 
-        let mut cfg = AppConfig::default();
-        cfg.cpu_threshold_pct = 12.5;
-        cfg.turbo_profile = TurboProfile::WorkFocus;
+        let mut cfg = AppConfig {
+            cpu_threshold_pct: 12.5,
+            turbo_profile: TurboProfile::WorkFocus,
+            ..AppConfig::default()
+        };
         mgr.save_config(&cfg);
 
         assert!(dir.join("config.json").exists());

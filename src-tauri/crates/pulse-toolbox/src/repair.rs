@@ -145,13 +145,17 @@ where
             on_log(">>> Limpando cache DNS: ipconfig /flushdns".into());
             let _ = stream_process("ipconfig", &["/flushdns"], timeout, cancel, &mut on_log).await;
             on_log(">>> Redefinindo Winsock: netsh winsock reset".into());
-            let c1 =
-                stream_process("netsh", &["winsock", "reset"], timeout, cancel, &mut on_log)
-                    .await?;
+            let c1 = stream_process("netsh", &["winsock", "reset"], timeout, cancel, &mut on_log)
+                .await?;
             on_log(">>> Redefinindo pilha TCP/IP: netsh int ip reset".into());
-            let _ =
-                stream_process("netsh", &["int", "ip", "reset"], timeout, cancel, &mut on_log)
-                    .await;
+            let _ = stream_process(
+                "netsh",
+                &["int", "ip", "reset"],
+                timeout,
+                cancel,
+                &mut on_log,
+            )
+            .await;
             Ok(RepairRunResult {
                 tool,
                 success: c1 == 0,
@@ -172,10 +176,11 @@ where
                     if let Ok(entries) = std::fs::read_dir(&db) {
                         for e in entries.flatten() {
                             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-                            if name.starts_with("iconcache") && name.ends_with(".db") {
-                                if std::fs::remove_file(e.path()).is_ok() {
-                                    removed += 1;
-                                }
+                            if name.starts_with("iconcache")
+                                && name.ends_with(".db")
+                                && std::fs::remove_file(e.path()).is_ok()
+                            {
+                                removed += 1;
                             }
                         }
                     }

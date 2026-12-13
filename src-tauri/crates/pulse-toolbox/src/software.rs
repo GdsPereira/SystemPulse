@@ -280,7 +280,8 @@ mod tests {
 
     #[test]
     fn parse_winget_manifest_package_count_handles_valid_missing_and_invalid_json() {
-        let manifest = r#"{"Packages":[{"PackageIdentifier":"Git.Git"},{"PackageIdentifier":"7zip.7zip"}]}"#;
+        let manifest =
+            r#"{"Packages":[{"PackageIdentifier":"Git.Git"},{"PackageIdentifier":"7zip.7zip"}]}"#;
         assert_eq!(parse_winget_manifest_package_count(manifest).unwrap(), 2);
 
         assert_eq!(parse_winget_manifest_package_count("{}").unwrap(), 0);

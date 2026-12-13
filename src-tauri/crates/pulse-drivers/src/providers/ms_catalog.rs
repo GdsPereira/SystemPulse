@@ -91,9 +91,7 @@ fn extract_guid_from_row(row_html: &str) -> Option<String> {
         while let Some(idx) = row_html[cursor..].find(marker) {
             let start = cursor + idx + marker.len();
             let rest = &row_html[start..];
-            let end = rest
-                .find(|c: char| matches!(c, '"' | '\'' | '_' | ')'))
-                .unwrap_or(0);
+            let end = rest.find(['"', '\'', '_', ')']).unwrap_or(0);
             if end == 36 {
                 let candidate = &rest[..end];
                 if is_guid(candidate) {
@@ -195,14 +193,14 @@ pub fn parse_download_dialog_cab_urls(html: &str) -> Vec<String> {
         let start = cursor + idx;
         let rest = &html[start..];
         let end = rest
-            .find(|c: char| matches!(c, '\'' | '"' | '<' | '>' | ' ' | '\r' | '\n' | ';' | ')'))
+            .find(['\'', '"', '<', '>', ' ', '\r', '\n', ';', ')'])
             .unwrap_or(rest.len());
         let raw_url = &rest[..end];
-        if raw_url.to_ascii_lowercase().ends_with(".cab") && validate_official_url(raw_url).is_ok()
+        if raw_url.to_ascii_lowercase().ends_with(".cab")
+            && validate_official_url(raw_url).is_ok()
+            && !urls.iter().any(|u: &String| u == raw_url)
         {
-            if !urls.iter().any(|u: &String| u == raw_url) {
-                urls.push(raw_url.to_string());
-            }
+            urls.push(raw_url.to_string());
         }
         cursor = start + end.max(8);
     }
@@ -371,18 +369,17 @@ pub async fn search_ms_catalog(
                 .post_form_text(MS_CATALOG_DOWNLOAD_DIALOG_URL, &[("updateIDs", &payload)])
                 .await
             {
-                if let Some(first_cab) = parse_download_dialog_cab_urls(&dialog_html).into_iter().next() {
+                if let Some(first_cab) = parse_download_dialog_cab_urls(&dialog_html)
+                    .into_iter()
+                    .next()
+                {
                     cab_map.insert(row.update_id.clone(), first_cab);
                 }
             }
         }
 
         candidates.extend(build_ms_catalog_candidates(
-            dev,
-            query_hwid,
-            &rows,
-            &cab_map,
-            identity,
+            dev, query_hwid, &rows, &cab_map, identity,
         ));
     }
 
@@ -479,7 +476,11 @@ mod tests {
         assert!(rows[0].size_bytes.unwrap() > 700 * 1024 * 1024);
 
         let cab_urls = parse_download_dialog_cab_urls(SAMPLE_DOWNLOAD_DIALOG_HTML);
-        assert_eq!(cab_urls.len(), 1, "HTTP and non-allowlisted .cab URLs must be rejected");
+        assert_eq!(
+            cab_urls.len(),
+            1,
+            "HTTP and non-allowlisted .cab URLs must be rejected"
+        );
         assert_eq!(
             cab_urls[0],
             "https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2024/12/nvidia_32.0.15.6636.cab"

@@ -123,9 +123,9 @@ Get-ComputerRestorePoint -ErrorAction SilentlyContinue |
     }
 
     let parsed: Vec<RawRp> = if raw.starts_with('[') {
-        serde_json::from_str(&raw).unwrap_or_default()
+        serde_json::from_str(raw).unwrap_or_default()
     } else if raw.starts_with('{') {
-        serde_json::from_str::<RawRp>(&raw).into_iter().collect()
+        serde_json::from_str::<RawRp>(raw).into_iter().collect()
     } else {
         Vec::new()
     };

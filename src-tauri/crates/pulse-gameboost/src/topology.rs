@@ -44,15 +44,15 @@ pub fn detect_cpu_topology() -> CpuTopologyInfo {
         let mut len: u32 = 0;
         let res = GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut len);
         if res.is_err() && len > 0 {
-            let mut buf = vec![0u64; (len as usize + 7) / 8];
+            let mut buf = vec![0u64; (len as usize).div_ceil(8)];
             let ptr = buf.as_mut_ptr() as *mut SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX;
             if GetLogicalProcessorInformationEx(RelationProcessorCore, Some(ptr), &mut len).is_ok()
             {
                 let byte_ptr = buf.as_ptr() as *const u8;
                 let mut offset = 0usize;
                 while offset < len as usize {
-                    let info = &*(byte_ptr.add(offset)
-                        as *const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX);
+                    let info =
+                        &*(byte_ptr.add(offset) as *const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX);
                     if info.Relationship == RelationProcessorCore {
                         let proc_rel = &info.Anonymous.Processor;
                         if proc_rel.GroupCount > 0 {
@@ -101,7 +101,11 @@ pub fn detect_cpu_topology() -> CpuTopologyInfo {
             p_cores, e_cores, total_logical
         )
     } else {
-        format!("Simétrica: {} cores ({} threads)", cores.len(), total_logical)
+        format!(
+            "Simétrica: {} cores ({} threads)",
+            cores.len(),
+            total_logical
+        )
     };
 
     CpuTopologyInfo {

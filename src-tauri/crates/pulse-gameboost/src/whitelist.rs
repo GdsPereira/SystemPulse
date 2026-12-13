@@ -139,11 +139,56 @@ mod tests {
     #[test]
     fn protects_critical_os_anticheat_self_and_game() {
         let wl = vec!["discord.exe".to_string()];
-        assert!(is_protected_process("csrss.exe", None, 500, Some(999), None, 100, &wl, &[]));
-        assert!(is_protected_process("vgc.exe", None, 600, Some(999), None, 100, &wl, &[]));
-        assert!(is_protected_process("systempulse.exe", None, 650, Some(999), None, 100, &wl, &[]));
-        assert!(is_protected_process("cs2.exe", None, 17028, None, None, 100, &wl, &[]));
-        assert!(!is_protected_process("chrome.exe", None, 1234, Some(999), Some(999), 100, &wl, &[]));
+        assert!(is_protected_process(
+            "csrss.exe",
+            None,
+            500,
+            Some(999),
+            None,
+            100,
+            &wl,
+            &[]
+        ));
+        assert!(is_protected_process(
+            "vgc.exe",
+            None,
+            600,
+            Some(999),
+            None,
+            100,
+            &wl,
+            &[]
+        ));
+        assert!(is_protected_process(
+            "systempulse.exe",
+            None,
+            650,
+            Some(999),
+            None,
+            100,
+            &wl,
+            &[]
+        ));
+        assert!(is_protected_process(
+            "cs2.exe",
+            None,
+            17028,
+            None,
+            None,
+            100,
+            &wl,
+            &[]
+        ));
+        assert!(!is_protected_process(
+            "chrome.exe",
+            None,
+            1234,
+            Some(999),
+            Some(999),
+            100,
+            &wl,
+            &[]
+        ));
     }
 
     #[test]

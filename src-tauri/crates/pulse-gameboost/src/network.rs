@@ -62,8 +62,11 @@ pub async fn probe_latency_ms(ip: &str, timeout_ms: u64) -> Option<f64> {
 
     let target_tcp = format!("{ip}:443");
     let start = Instant::now();
-    if let Ok(Ok(_stream)) =
-        timeout(Duration::from_millis(timeout_ms), TcpStream::connect(&target_tcp)).await
+    if let Ok(Ok(_stream)) = timeout(
+        Duration::from_millis(timeout_ms),
+        TcpStream::connect(&target_tcp),
+    )
+    .await
     {
         return Some(start.elapsed().as_secs_f64() * 1000.0);
     }
@@ -225,7 +228,12 @@ pub fn apply_game_qos(game_exe_name: &str, snapshot: &mut SnapshotManager) -> Re
     let policy_name = "SystemPulse_ActiveGame";
     const APPLY_QOS_SCRIPT: &str = "Remove-NetQosPolicy -Name $env:SYSTEMPULSE_QOS_NAME -Confirm:$false -ErrorAction SilentlyContinue; New-NetQosPolicy -Name $env:SYSTEMPULSE_QOS_NAME -AppPathNameMatchCondition $env:SYSTEMPULSE_QOS_EXE -DSCPAction 46 -NetworkProfile All -ErrorAction Stop | Out-Null";
     let out = hidden_command("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", APPLY_QOS_SCRIPT])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            APPLY_QOS_SCRIPT,
+        ])
         .env("SYSTEMPULSE_QOS_NAME", policy_name)
         .env("SYSTEMPULSE_QOS_EXE", exe)
         .output()
@@ -327,9 +335,15 @@ pub fn apply_mmcss_tuning(snapshot: &mut SnapshotManager) -> Result<(), String> 
     let subkey = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile");
     unsafe {
         let mut hkey = HKEY::default();
-        RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ | KEY_WRITE, &mut hkey)
-            .ok()
-            .map_err(|e| format!("Falha ao abrir chave MMCSS: {e}"))?;
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            subkey,
+            0,
+            KEY_READ | KEY_WRITE,
+            &mut hkey,
+        )
+        .ok()
+        .map_err(|e| format!("Falha ao abrir chave MMCSS: {e}"))?;
         let _guard = SafeHKey(hkey);
 
         let read_dword = |name: windows::core::PCWSTR| -> Option<u32> {
@@ -499,7 +513,12 @@ pub fn apply_dns_provider(
 
     const APPLY_DNS_SCRIPT: &str = "Set-DnsClientServerAddress -InterfaceAlias $env:SYSTEMPULSE_DNS_IFACE -ServerAddresses @($env:SYSTEMPULSE_DNS_PRIMARY, $env:SYSTEMPULSE_DNS_SECONDARY) -ErrorAction Stop";
     let out = hidden_command("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", APPLY_DNS_SCRIPT])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            APPLY_DNS_SCRIPT,
+        ])
         .env("SYSTEMPULSE_DNS_IFACE", &iface)
         .env("SYSTEMPULSE_DNS_PRIMARY", primary_ip.to_string())
         .env("SYSTEMPULSE_DNS_SECONDARY", secondary_ip.to_string())
@@ -528,7 +547,12 @@ pub fn restore_dns(snapshot: &mut SnapshotManager) {
             .collect();
         if backup.was_dhcp || valid_servers.is_empty() {
             let _ = hidden_command("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-Command", RESET_DNS_SCRIPT])
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    RESET_DNS_SCRIPT,
+                ])
                 .env("SYSTEMPULSE_DNS_IFACE", &backup.interface_alias)
                 .output();
         } else {
@@ -546,7 +570,12 @@ pub fn restore_dns(snapshot: &mut SnapshotManager) {
         snapshot.clear_dns();
     } else if let (Some(iface), _) = read_active_dns_servers() {
         let _ = hidden_command("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", RESET_DNS_SCRIPT])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                RESET_DNS_SCRIPT,
+            ])
             .env("SYSTEMPULSE_DNS_IFACE", &iface)
             .output();
     }
@@ -567,7 +596,10 @@ pub fn build_netsh_wifi_autoconfig_args(iface: &str, enabled: bool) -> [String; 
     ]
 }
 
-pub fn set_wifi_scan_suppression(enable: bool, snapshot: &mut SnapshotManager) -> Result<(), String> {
+pub fn set_wifi_scan_suppression(
+    enable: bool,
+    snapshot: &mut SnapshotManager,
+) -> Result<(), String> {
     if !enable {
         restore_wifi_scan(snapshot);
         return Ok(());
@@ -674,9 +706,8 @@ mod tests {
 
     #[test]
     fn apply_dns_provider_rejects_malicious_payloads_before_execution() {
-        let mut snap = SnapshotManager::new_at(
-            std::env::temp_dir().join("systempulse_test_dns_validation"),
-        );
+        let mut snap =
+            SnapshotManager::new_at(std::env::temp_dir().join("systempulse_test_dns_validation"));
 
         let err_primary =
             apply_dns_provider("1.1.1.1'); calc.exe; #", "8.8.8.8", &mut snap).unwrap_err();
@@ -693,10 +724,7 @@ mod tests {
         );
 
         let err_empty = apply_dns_provider("", "8.8.8.8", &mut snap).unwrap_err();
-        assert!(
-            err_empty.contains("vazio"),
-            "unexpected error: {err_empty}"
-        );
+        assert!(err_empty.contains("vazio"), "unexpected error: {err_empty}");
 
         let err_non_ip = apply_dns_provider("1.1.1.1", "abc", &mut snap).unwrap_err();
         assert!(

@@ -224,11 +224,7 @@ impl CatalogHttpClient {
     }
 
     /// Performs an HTTPS POST with form fields to an allowlisted URL and reads UTF-8 text.
-    pub async fn post_form_text(
-        &self,
-        url: &str,
-        form: &[(&str, &str)],
-    ) -> Result<String, String> {
+    pub async fn post_form_text(&self, url: &str, form: &[(&str, &str)]) -> Result<String, String> {
         let validated = validate_official_url(url)?;
         let mut resp = self
             .client
@@ -512,10 +508,8 @@ mod tests {
 
     #[test]
     fn catalog_cache_roundtrip_and_ttl_expiry() {
-        let tmp = std::env::temp_dir().join(format!(
-            "systempulse_cache_test_{}",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("systempulse_cache_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let cache = CatalogCache::new(&tmp);
 

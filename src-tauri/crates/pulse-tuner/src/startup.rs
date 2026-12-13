@@ -133,8 +133,10 @@ fn enum_run_values(root: HKEY, subkey: &str) -> Vec<(String, String)> {
             if st.is_ok() && (val_type == 1 || val_type == 2) {
                 let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
                 let u16s: Vec<u16> = data_buf[..(data_len as usize).min(data_buf.len())]
-                    .chunks_exact(2)
-                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&c| u16::from_le_bytes(c))
                     .collect();
                 let end = u16s.iter().position(|&c| c == 0).unwrap_or(u16s.len());
                 let cmd = String::from_utf16_lossy(&u16s[..end]);
@@ -153,8 +155,22 @@ fn estimate_impact(name: &str, cmd: &str) -> (BootImpact, bool) {
         || lower.contains("securityhealth")
         || lower.contains("onedrive");
     let high_keywords = [
-        "steam", "epic", "discord", "adobe", "teams", "spotify", "chrome", "edge", "onedrive",
-        "docker", "riot", "battle.net", "wallpaper", "lghub", "razer", "icue",
+        "steam",
+        "epic",
+        "discord",
+        "adobe",
+        "teams",
+        "spotify",
+        "chrome",
+        "edge",
+        "onedrive",
+        "docker",
+        "riot",
+        "battle.net",
+        "wallpaper",
+        "lghub",
+        "razer",
+        "icue",
     ];
     let med_keywords = ["nvidia", "realtek", "audio", "tray", "update", "helper"];
 
@@ -267,8 +283,11 @@ pub fn list_startup_items() -> Vec<StartupItem> {
             BootImpact::Medium => 1,
             BootImpact::Low => 2,
         };
-        (b.enabled, imp(&a.impact), a.name.to_ascii_lowercase())
-            .cmp(&(a.enabled, imp(&b.impact), b.name.to_ascii_lowercase()))
+        (b.enabled, imp(&a.impact), a.name.to_ascii_lowercase()).cmp(&(
+            a.enabled,
+            imp(&b.impact),
+            b.name.to_ascii_lowercase(),
+        ))
     });
 
     items

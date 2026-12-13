@@ -100,13 +100,12 @@ impl ParsedHwid {
             }
         }
 
-        let device_identifier = if vendor_id.is_none() && device_id.is_none() {
-            Some(body.to_string())
-        } else if bus == HwidBus::Acpi {
-            Some(body.to_string())
-        } else {
-            None
-        };
+        let device_identifier =
+            if (vendor_id.is_none() && device_id.is_none()) || bus == HwidBus::Acpi {
+                Some(body.to_string())
+            } else {
+                None
+            };
 
         Some(Self {
             raw_normalized: normalized,
@@ -378,10 +377,8 @@ mod tests {
         assert_eq!(acpi.bus, HwidBus::Acpi);
         assert_eq!(acpi.device_identifier.as_deref(), Some("PNP0C0A"));
 
-        let hda = ParsedHwid::parse(
-            "HDAUDIO\\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_104387C5&REV_1004",
-        )
-        .unwrap();
+        let hda = ParsedHwid::parse("HDAUDIO\\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_104387C5&REV_1004")
+            .unwrap();
         assert_eq!(hda.bus, HwidBus::Hdaudio);
         assert_eq!(hda.func.as_deref(), Some("01"));
         assert_eq!(hda.vendor_id.as_deref(), Some("10EC"));
@@ -411,7 +408,11 @@ mod tests {
         ];
 
         assert_eq!(
-            rank_hwid_match(&hwids, &compat, "pci\\ven_10de&dev_25a2&subsys_12341043&rev_a1"),
+            rank_hwid_match(
+                &hwids,
+                &compat,
+                "pci\\ven_10de&dev_25a2&subsys_12341043&rev_a1"
+            ),
             HwidMatchRank::ExactSubsysRev
         );
         assert_eq!(
@@ -431,7 +432,11 @@ mod tests {
             HwidMatchRank::NoMatch
         );
         assert_eq!(
-            rank_hwid_match(&hwids, &compat, "PCI\\VEN_10DE&DEV_25A2&SUBSYS_12341043&REV_B2"),
+            rank_hwid_match(
+                &hwids,
+                &compat,
+                "PCI\\VEN_10DE&DEV_25A2&SUBSYS_12341043&REV_B2"
+            ),
             HwidMatchRank::NoMatch
         );
     }

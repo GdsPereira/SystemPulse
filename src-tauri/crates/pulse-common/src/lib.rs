@@ -45,27 +45,38 @@ pub fn decode_windows_output(bytes: &[u8]) -> String {
     }
     if bytes.starts_with(&[0xFF, 0xFE]) {
         let u16s: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
             .collect();
-        return String::from_utf16_lossy(&u16s).trim_matches('\0').to_string();
+        return String::from_utf16_lossy(&u16s)
+            .trim_matches('\0')
+            .to_string();
     }
     // Heuristic for UTF-16 LE without BOM (common in pnputil / dism piped output)
-    if bytes.len() >= 4 && bytes.len() % 2 == 0 {
+    if bytes.len() >= 4 && bytes.len().is_multiple_of(2) {
         let null_odd = bytes.iter().skip(1).step_by(2).filter(|&&b| b == 0).count();
         if null_odd * 3 >= bytes.len() / 2 {
             let u16s: Vec<u16> = bytes
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_le_bytes(c))
                 .collect();
-            return String::from_utf16_lossy(&u16s).trim_matches('\0').to_string();
+            return String::from_utf16_lossy(&u16s)
+                .trim_matches('\0')
+                .to_string();
         }
     }
     String::from_utf8_lossy(bytes).to_string()
 }
 
 pub fn to_wide_null(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 /// Expands `%ENV_VAR%` segments in a Windows path string using current process environment.

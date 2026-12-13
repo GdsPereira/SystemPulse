@@ -156,7 +156,9 @@ pub fn parse_dell_catalog_xml(
                     extract_attr(pci_tag, "subDeviceID"),
                     extract_attr(pci_tag, "subVendorID"),
                 ) {
-                    hwids.push(format!("PCI\\VEN_{ven}&DEV_{dev}&SUBSYS_{sub_dev}{sub_ven}"));
+                    hwids.push(format!(
+                        "PCI\\VEN_{ven}&DEV_{dev}&SUBSYS_{sub_dev}{sub_ven}"
+                    ));
                 } else {
                     hwids.push(format!("PCI\\VEN_{ven}&DEV_{dev}"));
                 }
@@ -221,8 +223,8 @@ pub fn parse_lenovo_catalog_xml(
         let version = extract_tag_text(block, "version").unwrap_or_default();
         let date_raw = extract_tag_text(block, "date").unwrap_or_default();
         let norm_date = normalize_driver_date(&date_raw).unwrap_or(date_raw);
-        let Some(url) = extract_tag_text(block, "location")
-            .or_else(|| extract_tag_text(block, "url"))
+        let Some(url) =
+            extract_tag_text(block, "location").or_else(|| extract_tag_text(block, "url"))
         else {
             continue;
         };
@@ -512,13 +514,18 @@ mod tests {
           </SoftwareComponent>
         </Manifest>
         "#;
-        let dell_cands =
-            parse_dell_catalog_xml(dell_xml, &devices, &make_identity(OemVendor::Dell, "XPS", None));
+        let dell_cands = parse_dell_catalog_xml(
+            dell_xml,
+            &devices,
+            &make_identity(OemVendor::Dell, "XPS", None),
+        );
         assert_eq!(dell_cands.len(), 1);
         assert_eq!(dell_cands[0].source_tier, DriverSourceTier::OemOfficial);
         assert_eq!(dell_cands[0].match_rank, HwidMatchRank::Subsys);
         assert_eq!(dell_cands[0].verdict, DriverCandidateVerdict::Upgrade);
-        assert!(dell_cands[0].download_url.starts_with("https://downloads.dell.com/"));
+        assert!(dell_cands[0]
+            .download_url
+            .starts_with("https://downloads.dell.com/"));
 
         let lenovo_xml = r#"
         <packages>
@@ -545,7 +552,11 @@ mod tests {
             &devices,
             &make_identity(OemVendor::Lenovo, "20XW", None),
         );
-        assert_eq!(lenovo_cands.len(), 1, "untrusted mirror in Lenovo XML must be rejected");
+        assert_eq!(
+            lenovo_cands.len(),
+            1,
+            "untrusted mirror in Lenovo XML must be rejected"
+        );
         assert_eq!(lenovo_cands[0].id, "lenovo_n3aw123w");
         assert_eq!(lenovo_cands[0].verdict, DriverCandidateVerdict::Upgrade);
 
@@ -563,8 +574,11 @@ mod tests {
           </SoftPaq>
         </SoftPaqs>
         "#;
-        let hp_cands =
-            parse_hp_softpaq_xml(hp_xml, &devices, &make_identity(OemVendor::Hp, "EliteBook", Some("8B41")));
+        let hp_cands = parse_hp_softpaq_xml(
+            hp_xml,
+            &devices,
+            &make_identity(OemVendor::Hp, "EliteBook", Some("8B41")),
+        );
         assert_eq!(hp_cands.len(), 1);
         assert_eq!(hp_cands[0].id, "hp_sp154321");
         assert_eq!(hp_cands[0].match_rank, HwidMatchRank::Subsys);

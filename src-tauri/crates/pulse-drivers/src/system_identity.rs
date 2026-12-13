@@ -2,8 +2,7 @@ use pulse_common::{to_wide_null, SafeHKey};
 use serde::{Deserialize, Serialize};
 use windows::core::PCWSTR;
 use windows::Win32::System::Registry::{
-    RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD,
-    REG_VALUE_TYPE,
+    RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD, REG_VALUE_TYPE,
 };
 use windows::Win32::System::SystemInformation::{
     GetNativeSystemInfo, PROCESSOR_ARCHITECTURE_AMD64, PROCESSOR_ARCHITECTURE_ARM64,
@@ -281,7 +280,10 @@ mod tests {
         assert_eq!(classify_oem_vendor("HP"), OemVendor::Hp);
         assert_eq!(classify_oem_vendor("HP Inc."), OemVendor::Hp);
         assert_eq!(classify_oem_vendor("Hewlett-Packard"), OemVendor::Hp);
-        assert_eq!(classify_oem_vendor("ASUSTeK COMPUTER INC."), OemVendor::Asus);
+        assert_eq!(
+            classify_oem_vendor("ASUSTeK COMPUTER INC."),
+            OemVendor::Asus
+        );
         assert_eq!(classify_oem_vendor("ASUS"), OemVendor::Asus);
         assert_eq!(
             classify_oem_vendor("Micro-Star International Co., Ltd."),
@@ -329,7 +331,11 @@ mod tests {
     #[test]
     fn detects_local_system_identity_smoke() {
         let id = detect_system_identity();
-        assert!(id.os_major >= 6, "expected Windows major >= 6, got {}", id.os_major);
+        assert!(
+            id.os_major >= 6,
+            "expected Windows major >= 6, got {}",
+            id.os_major
+        );
         assert!(id.os_build > 0, "expected non-zero Windows build number");
     }
 }

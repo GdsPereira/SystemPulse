@@ -59,7 +59,8 @@ pub async fn cmd_install_wua_drivers(
     tokio::task::spawn_blocking(move || {
         let requested = update_ids.len();
         let devices = enumerate_pnp_devices();
-        let result = install_wua_drivers_safely(&update_ids, &devices, &matched_inf_names, &app_dir);
+        let result =
+            install_wua_drivers_safely(&update_ids, &devices, &matched_inf_names, &app_dir);
         if let Ok(report) = &result {
             let _ = pulse_safety::change_history::record_change(
                 &app_dir,

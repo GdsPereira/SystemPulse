@@ -76,7 +76,7 @@ fn read_reg_sz_value(hkey: HKEY, name: &str) -> Option<String> {
         {
             return None;
         }
-        let mut buf = vec![0u16; (size as usize + 1) / 2];
+        let mut buf = vec![0u16; (size as usize).div_ceil(2)];
         if RegQueryValueExW(
             hkey,
             PCWSTR(wname.as_ptr()),
@@ -127,8 +127,10 @@ fn enum_string_values(root: HKEY, subkey: &str) -> Vec<(String, String)> {
             if status.is_ok() && (val_type == 1 || val_type == 2) {
                 let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
                 let u16s: Vec<u16> = data_buf[..(data_len as usize).min(data_buf.len())]
-                    .chunks_exact(2)
-                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&c| u16::from_le_bytes(c))
                     .collect();
                 let end = u16s.iter().position(|&c| c == 0).unwrap_or(u16s.len());
                 let val = String::from_utf16_lossy(&u16s[..end]);
@@ -258,19 +260,18 @@ pub fn scan_safe_registry() -> Vec<SafeRegistryFinding> {
         if clean.len() >= 6
             && clean.as_bytes()[1] == b':'
             && clean.to_ascii_lowercase().ends_with(".exe")
+            && !Path::new(clean).exists()
         {
-            if !Path::new(clean).exists() {
-                findings.push(SafeRegistryFinding {
-                    id: format!("reg_mui_{}", findings.len()),
-                    rule: RegistryRule::StaleMuiCache,
-                    hive: "HKCU".into(),
-                    subkey: mui_sub.to_string(),
-                    value_name: Some(val_name.clone()),
-                    target_path: clean.to_string(),
-                    display_label: format!("Cache de nome de app removido: {clean}"),
-                    requires_admin: false,
-                });
-            }
+            findings.push(SafeRegistryFinding {
+                id: format!("reg_mui_{}", findings.len()),
+                rule: RegistryRule::StaleMuiCache,
+                hive: "HKCU".into(),
+                subkey: mui_sub.to_string(),
+                value_name: Some(val_name.clone()),
+                target_path: clean.to_string(),
+                display_label: format!("Cache de nome de app removido: {clean}"),
+                requires_admin: false,
+            });
         }
     }
 
@@ -380,17 +381,18 @@ where
         std::collections::HashMap::new();
     for f in findings {
         let full_key = format!("{}\\{}", f.hive, f.subkey);
-        if !backup_results.contains_key(&full_key) {
-            match export_key(&full_key, "SafeCleaner") {
+        if let std::collections::hash_map::Entry::Vacant(entry) = backup_results.entry(full_key) {
+            match export_key(entry.key(), "SafeCleaner") {
                 Ok(backup_id) => {
                     outcome.last_backup_id = Some(backup_id.clone());
-                    backup_results.insert(full_key, Ok(backup_id));
+                    entry.insert(Ok(backup_id));
                 }
                 Err(err) => {
                     outcome.errors.push(format!(
-                        "Backup obrigatório do registro falhou para '{full_key}' — exclusão abortada: {err}"
+                        "Backup obrigatório do registro falhou para '{}' — exclusão abortada: {err}",
+                        entry.key()
                     ));
-                    backup_results.insert(full_key, Err(err));
+                    entry.insert(Err(err));
                 }
             }
         }

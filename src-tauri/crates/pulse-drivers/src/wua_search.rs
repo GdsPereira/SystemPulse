@@ -163,11 +163,15 @@ fn parse_wua_search_output(raw: &str, local_devices: &[PnpDeviceInfo]) -> WuaSea
             let norm_hw = normalize_hwid(&hw);
             let hardware_match = local_devices.iter().find(|d| {
                 !norm_hw.is_empty()
-                    && d.hardware_ids.iter().any(|dh| normalize_hwid(dh) == norm_hw)
+                    && d.hardware_ids
+                        .iter()
+                        .any(|dh| normalize_hwid(dh) == norm_hw)
             });
             let compatible_match = local_devices.iter().find(|d| {
                 !norm_hw.is_empty()
-                    && d.compatible_ids.iter().any(|dh| normalize_hwid(dh) == norm_hw)
+                    && d.compatible_ids
+                        .iter()
+                        .any(|dh| normalize_hwid(dh) == norm_hw)
             });
             let (matched, match_kind) = if let Some(device) = hardware_match {
                 (Some(device), DriverMatchKind::HardwareId)
@@ -179,7 +183,9 @@ fn parse_wua_search_output(raw: &str, local_devices: &[PnpDeviceInfo]) -> WuaSea
 
             WuaDriverUpdate {
                 update_id: r.update_id.unwrap_or_default(),
-                title: r.title.unwrap_or_else(|| "Atualização de driver do Windows Update".into()),
+                title: r
+                    .title
+                    .unwrap_or_else(|| "Atualização de driver do Windows Update".into()),
                 driver_class: r.driver_class.unwrap_or_default(),
                 driver_manufacturer: r.driver_manufacturer.unwrap_or_default(),
                 driver_provider: r.driver_provider.unwrap_or_default(),
@@ -196,10 +202,18 @@ fn parse_wua_search_output(raw: &str, local_devices: &[PnpDeviceInfo]) -> WuaSea
                     }
                 }),
                 matched_device_driver_version: matched.and_then(|m| {
-                    if m.driver_version.is_empty() { None } else { Some(m.driver_version.clone()) }
+                    if m.driver_version.is_empty() {
+                        None
+                    } else {
+                        Some(m.driver_version.clone())
+                    }
                 }),
                 matched_device_driver_date: matched.and_then(|m| {
-                    if m.driver_date.is_empty() { None } else { Some(m.driver_date.clone()) }
+                    if m.driver_date.is_empty() {
+                        None
+                    } else {
+                        Some(m.driver_date.clone())
+                    }
                 }),
                 matched_hardware_id: matched.map(|_| hw.clone()),
                 match_kind,
@@ -250,7 +264,10 @@ mod tests {
         let outcome = parse_wua_search_output(r#"[{"UpdateId": "abc""#, &[]);
         match outcome {
             WuaSearchOutcome::Unavailable { reason } => {
-                assert!(reason.contains("JSON"), "expected JSON diagnostic, got: {reason}");
+                assert!(
+                    reason.contains("JSON"),
+                    "expected JSON diagnostic, got: {reason}"
+                );
             }
             WuaSearchOutcome::Ok { .. } => panic!("malformed JSON array must not return Ok"),
         }
@@ -258,10 +275,14 @@ mod tests {
 
     #[test]
     fn parse_wua_malformed_json_object_returns_unavailable() {
-        let outcome = parse_wua_search_output(r#"{"UpdateId": 123, "MaxDownloadSize": "NaN"}"#, &[]);
+        let outcome =
+            parse_wua_search_output(r#"{"UpdateId": 123, "MaxDownloadSize": "NaN"}"#, &[]);
         match outcome {
             WuaSearchOutcome::Unavailable { reason } => {
-                assert!(reason.contains("JSON"), "expected JSON diagnostic, got: {reason}");
+                assert!(
+                    reason.contains("JSON"),
+                    "expected JSON diagnostic, got: {reason}"
+                );
             }
             WuaSearchOutcome::Ok { .. } => panic!("malformed JSON object must not return Ok"),
         }

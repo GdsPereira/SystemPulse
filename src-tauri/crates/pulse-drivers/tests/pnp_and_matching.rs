@@ -244,7 +244,10 @@ fn classifies_oem_vendors_and_parses_os_arch() {
     assert_eq!(classify_oem_vendor("LENOVO"), OemVendor::Lenovo);
     assert_eq!(classify_oem_vendor("Hewlett-Packard"), OemVendor::Hp);
     assert_eq!(classify_oem_vendor("HP Inc."), OemVendor::Hp);
-    assert_eq!(classify_oem_vendor("ASUSTeK COMPUTER INC."), OemVendor::Asus);
+    assert_eq!(
+        classify_oem_vendor("ASUSTeK COMPUTER INC."),
+        OemVendor::Asus
+    );
     assert_eq!(
         classify_oem_vendor("Micro-Star International Co., Ltd."),
         OemVendor::Msi

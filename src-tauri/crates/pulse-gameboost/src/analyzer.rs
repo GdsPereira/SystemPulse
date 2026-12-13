@@ -13,8 +13,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
 };
 use windows::Win32::Networking::WinSock::AF_INET;
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
 struct SafeQueryHandle(HANDLE);
@@ -34,8 +33,13 @@ fn query_process_image_path(pid: u32) -> Option<String> {
         let _guard = SafeQueryHandle(handle);
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
-        if QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
-            .is_ok()
+        if QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok()
             && len > 0
         {
             return Some(String::from_utf16_lossy(&buf[..len as usize]));
@@ -57,7 +61,8 @@ pub fn compute_impact_score(
     let disk_component = ((disk_kbps / 512.0) as f32).min(20.0);
     let net_component = (net_endpoints as f32 * 1.5).min(15.0);
     let gpu_component = (gpu_pct * 1.5).min(25.0) + ((vram_mb / 128.0) as f32).min(20.0);
-    (cpu_component + ram_component + disk_component + net_component + gpu_component).clamp(0.0, 100.0)
+    (cpu_component + ram_component + disk_component + net_component + gpu_component)
+        .clamp(0.0, 100.0)
 }
 
 pub fn collect_socket_counts_by_pid() -> HashMap<u32, u32> {
@@ -73,7 +78,7 @@ pub fn collect_socket_counts_by_pid() -> HashMap<u32, u32> {
             0,
         );
         if ret == ERROR_INSUFFICIENT_BUFFER.0 && size > 0 {
-            let mut buf = vec![0u64; (size as usize + 7) / 8];
+            let mut buf = vec![0u64; (size as usize).div_ceil(8)];
             if GetExtendedTcpTable(
                 Some(buf.as_mut_ptr() as *mut _),
                 &mut size,
@@ -84,10 +89,8 @@ pub fn collect_socket_counts_by_pid() -> HashMap<u32, u32> {
             ) == 0
             {
                 let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
-                let rows = std::slice::from_raw_parts(
-                    table.table.as_ptr(),
-                    table.dwNumEntries as usize,
-                );
+                let rows =
+                    std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize);
                 for row in rows {
                     if row.dwState == MIB_TCP_STATE_ESTAB.0 as u32 && row.dwOwningPid > 4 {
                         *counts.entry(row.dwOwningPid).or_insert(0) += 1;
@@ -106,7 +109,7 @@ pub fn collect_socket_counts_by_pid() -> HashMap<u32, u32> {
             0,
         );
         if uret == ERROR_INSUFFICIENT_BUFFER.0 && usize_bytes > 0 {
-            let mut buf = vec![0u64; (usize_bytes as usize + 7) / 8];
+            let mut buf = vec![0u64; (usize_bytes as usize).div_ceil(8)];
             if GetExtendedUdpTable(
                 Some(buf.as_mut_ptr() as *mut _),
                 &mut usize_bytes,
@@ -117,10 +120,8 @@ pub fn collect_socket_counts_by_pid() -> HashMap<u32, u32> {
             ) == 0
             {
                 let table = &*(buf.as_ptr() as *const MIB_UDPTABLE_OWNER_PID);
-                let rows = std::slice::from_raw_parts(
-                    table.table.as_ptr(),
-                    table.dwNumEntries as usize,
-                );
+                let rows =
+                    std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize);
                 for row in rows {
                     if row.dwOwningPid > 4 {
                         *counts.entry(row.dwOwningPid).or_insert(0) += 1;
@@ -233,8 +234,14 @@ impl ImpactAnalyzer {
             let disk_kbps = (disk.read_bytes + disk.written_bytes) as f64 / elapsed_secs / 1024.0;
             let net_endpoints = *socket_counts.get(&pid).unwrap_or(&0);
             let (gpu_pct, vram_mb) = gpu_procs.get(&pid).copied().unwrap_or((0.0, 0.0));
-            let impact_score =
-                compute_impact_score(cpu_pct, memory_mb, disk_kbps, net_endpoints, gpu_pct, vram_mb);
+            let impact_score = compute_impact_score(
+                cpu_pct,
+                memory_mb,
+                disk_kbps,
+                net_endpoints,
+                gpu_pct,
+                vram_mb,
+            );
 
             let protected = is_protected_process(
                 &exe_name,
@@ -248,14 +255,20 @@ impl ImpactAnalyzer {
             );
 
             let (containment, containment_detail) = if protected {
-                (ContainmentStatus::Protected, Some("Intocável (Whitelist/Sistema)".into()))
+                (
+                    ContainmentStatus::Protected,
+                    Some("Intocável (Whitelist/Sistema)".into()),
+                )
             } else if contained_pids.contains(&pid) {
                 (
                     ContainmentStatus::Contained,
                     Some("EcoQoS + Prioridade Baixa + E-Cores".into()),
                 )
             } else if trimmed_pids.contains(&pid) {
-                (ContainmentStatus::RamTrimmed, Some("RAM Ociosa Enxugada".into()))
+                (
+                    ContainmentStatus::RamTrimmed,
+                    Some("RAM Ociosa Enxugada".into()),
+                )
             } else {
                 (ContainmentStatus::Normal, None)
             };

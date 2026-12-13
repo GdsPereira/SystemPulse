@@ -81,7 +81,9 @@ fn parse_protection_overview(raw: &str) -> Result<ProtectionOverview, String> {
                         .filter_map(|item| item.as_str().map(str::to_owned))
                         .collect()
                 } else {
-                    v.as_str().map(|item| vec![item.to_owned()]).unwrap_or_default()
+                    v.as_str()
+                        .map(|item| vec![item.to_owned()])
+                        .unwrap_or_default()
                 }
             })
             .unwrap_or_default(),
@@ -156,8 +158,7 @@ fn defender_maintenance_spec(quick_scan: bool) -> (&'static str, Duration) {
 
 pub fn get_protection_overview() -> ProtectionOverview {
     let script = "$ErrorActionPreference='Stop'; $mp=Get-MpComputerStatus; $fw=@(Get-NetFirewallProfile | Where-Object {$_.Enabled} | ForEach-Object {$_.Name}); $sig=$mp.AntivirusSignatureLastUpdated; $sigText=if($sig){$sig.ToString('o')}else{$null}; [pscustomobject]@{antivirus=$mp.AntivirusEnabled;realtime=$mp.RealTimeProtectionEnabled;signatures=$sigText;firewall=$fw} | ConvertTo-Json -Compress";
-    match run_powershell(script, SECURITY_QUERY_TIMEOUT)
-        .and_then(|s| parse_protection_overview(&s))
+    match run_powershell(script, SECURITY_QUERY_TIMEOUT).and_then(|s| parse_protection_overview(&s))
     {
         Ok(overview) => overview,
         Err(error) => unavailable_protection_overview(&error),

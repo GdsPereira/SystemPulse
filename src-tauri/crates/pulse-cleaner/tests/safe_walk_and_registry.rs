@@ -44,7 +44,10 @@ fn disk_walk_respects_min_age_and_ignores_reparse_points() {
 
     let clean_stats = clean_directory_safe(&root, Duration::ZERO);
     assert_eq!(clean_stats.files_deleted, 1);
-    assert!(sacred_file.exists(), "Junction target must NEVER be deleted!");
+    assert!(
+        sacred_file.exists(),
+        "Junction target must NEVER be deleted!"
+    );
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&outside);

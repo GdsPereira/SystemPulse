@@ -58,11 +58,7 @@ impl DriverBackupManager {
             .map_err(|e| format!("Falha ao criar pasta de backup de driver: {e}"))?;
 
         let out = hidden_command("pnputil")
-            .args([
-                "/export-driver",
-                trimmed_inf,
-                &export_dir.to_string_lossy(),
-            ])
+            .args(["/export-driver", trimmed_inf, &export_dir.to_string_lossy()])
             .output()
             .map_err(|e| format!("Falha ao executar pnputil /export-driver: {e}"))?;
 
@@ -79,8 +75,8 @@ impl DriverBackupManager {
             ));
         }
 
-        let exported_inf_path = find_first_inf(&export_dir)
-            .map(|p| p.to_string_lossy().to_string());
+        let exported_inf_path =
+            find_first_inf(&export_dir).map(|p| p.to_string_lossy().to_string());
 
         let manifest = DriverBackupManifest {
             id: id.clone(),

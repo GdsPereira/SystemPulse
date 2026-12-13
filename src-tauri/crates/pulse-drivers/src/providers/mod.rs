@@ -106,9 +106,7 @@ pub fn compare_candidate_priority(a: &DriverCandidate, b: &DriverCandidate) -> O
 
 /// Merges candidates across all tiers, filters out `IncompatibleArch`, and deduplicates
 /// by device keeping the highest-specificity, newest, highest-trust candidate.
-pub fn merge_and_deduplicate_candidates(
-    candidates: Vec<DriverCandidate>,
-) -> Vec<DriverCandidate> {
+pub fn merge_and_deduplicate_candidates(candidates: Vec<DriverCandidate>) -> Vec<DriverCandidate> {
     let mut best_by_device: HashMap<String, DriverCandidate> = HashMap::new();
 
     for cand in candidates {
@@ -138,7 +136,9 @@ pub fn merge_and_deduplicate_candidates(
         verdict_score(b.verdict)
             .cmp(&verdict_score(a.verdict))
             .then_with(|| b.match_rank.cmp(&a.match_rank))
-            .then_with(|| install_kind_score(b.install_kind).cmp(&install_kind_score(a.install_kind)))
+            .then_with(|| {
+                install_kind_score(b.install_kind).cmp(&install_kind_score(a.install_kind))
+            })
             .then_with(|| a.device_name.cmp(&b.device_name))
     });
     result
@@ -162,7 +162,9 @@ pub async fn search_all_catalogs(
     );
 
     if !force_refresh {
-        if let Some(mut cached) = cache.get::<CatalogSearchReport>(&cache_key, DEFAULT_CATALOG_CACHE_TTL) {
+        if let Some(mut cached) =
+            cache.get::<CatalogSearchReport>(&cache_key, DEFAULT_CATALOG_CACHE_TTL)
+        {
             cached.cache_hit = true;
             return cached;
         }
@@ -292,7 +294,11 @@ mod tests {
         );
 
         let merged = merge_and_deduplicate_candidates(vec![c1, c2, c3]);
-        assert_eq!(merged.len(), 1, "IncompatibleArch must be filtered and duplicates merged");
+        assert_eq!(
+            merged.len(),
+            1,
+            "IncompatibleArch must be filtered and duplicates merged"
+        );
         assert_eq!(merged[0].id, "ms_cab_exact");
     }
 }

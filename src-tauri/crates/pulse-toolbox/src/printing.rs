@@ -165,12 +165,17 @@ mod tests {
 
     #[test]
     fn parse_clear_queue_response_extracts_count_and_rejects_invalid_json() {
-        let msg = parse_clear_queue_response("HP OfficeJet", r#"{"printer":"HP OfficeJet","removed":5}"#)
-            .expect("valid response should parse");
-        assert_eq!(msg, "Fila de 'HP OfficeJet' limpa: 5 trabalho(s) removido(s).");
+        let msg =
+            parse_clear_queue_response("HP OfficeJet", r#"{"printer":"HP OfficeJet","removed":5}"#)
+                .expect("valid response should parse");
+        assert_eq!(
+            msg,
+            "Fila de 'HP OfficeJet' limpa: 5 trabalho(s) removido(s)."
+        );
 
-        let msg_default = parse_clear_queue_response("HP OfficeJet", r#"{"printer":"HP OfficeJet"}"#)
-            .expect("missing removed should default to 0");
+        let msg_default =
+            parse_clear_queue_response("HP OfficeJet", r#"{"printer":"HP OfficeJet"}"#)
+                .expect("missing removed should default to 0");
         assert_eq!(
             msg_default,
             "Fila de 'HP OfficeJet' limpa: 0 trabalho(s) removido(s)."

@@ -22,8 +22,14 @@ fn read_dword(subkey: &str, val_name: &str) -> Option<u32> {
     let wval = to_wide_null(val_name);
     unsafe {
         let mut hkey = HKEY::default();
-        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(wsub.as_ptr()), 0, KEY_READ, &mut hkey)
-            .is_err()
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(wsub.as_ptr()),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_err()
         {
             return None;
         }
@@ -52,8 +58,14 @@ fn read_sz(subkey: &str, val_name: &str) -> Option<String> {
     let wval = to_wide_null(val_name);
     unsafe {
         let mut hkey = HKEY::default();
-        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(wsub.as_ptr()), 0, KEY_READ, &mut hkey)
-            .is_err()
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(wsub.as_ptr()),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_err()
         {
             return None;
         }
@@ -72,7 +84,7 @@ fn read_sz(subkey: &str, val_name: &str) -> Option<String> {
         {
             return None;
         }
-        let mut buf = vec![0u16; (size as usize + 1) / 2];
+        let mut buf = vec![0u16; (size as usize).div_ceil(2)];
         if RegQueryValueExW(
             hkey,
             PCWSTR(wval.as_ptr()),
@@ -203,7 +215,11 @@ pub fn scan_game_runtimes() -> Vec<RuntimeItem> {
         name: "DirectX End-User Runtime (DX9/XInput)".into(),
         winget_id: "Microsoft.DirectX".into(),
         installed: dx9,
-        version: if dx9 { Some("Jun 2010 OK".into()) } else { None },
+        version: if dx9 {
+            Some("Jun 2010 OK".into())
+        } else {
+            None
+        },
         description: "DLLs clássicas d3dx9/xinput exigidas por jogos DX9/DX10/DX11.".into(),
     });
 
@@ -278,7 +294,9 @@ pub fn install_runtime_via_winget(winget_id: &str) -> Result<String, String> {
         || stdout.contains("já instalado")
         || out.status.code() == Some(-1978335189_i32)
     {
-        Ok(format!("Runtime '{winget_id}' verificado/atualizado com sucesso."))
+        Ok(format!(
+            "Runtime '{winget_id}' verificado/atualizado com sucesso."
+        ))
     } else {
         Err(format!(
             "winget retornou erro ao instalar '{winget_id}': {} {}",

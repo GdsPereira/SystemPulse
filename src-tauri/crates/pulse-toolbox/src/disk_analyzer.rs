@@ -97,7 +97,7 @@ pub fn scan_large_files(
         }
     }
 
-    entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    entries.sort_by_key(|b| std::cmp::Reverse(b.size_bytes));
     entries.truncate(max_results);
     let total_large_bytes = entries.iter().map(|e| e.size_bytes).sum();
 
@@ -199,7 +199,13 @@ fn protected_system_roots() -> Vec<String> {
         r"c:\programdata".to_string(),
     ];
 
-    for var in ["SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
+    for var in [
+        "SystemRoot",
+        "WINDIR",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+    ] {
         if let Ok(val) = std::env::var(var) {
             let clean = val
                 .trim()
@@ -260,14 +266,17 @@ pub fn move_to_recycle_bin(path: &str) -> Result<(), String> {
             wFunc: FO_DELETE,
             pFrom: PCWSTR(wide.as_ptr()),
             pTo: PCWSTR::null(),
-            fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0 | FOF_SILENT.0) as u16,
+            fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0 | FOF_SILENT.0)
+                as u16,
             fAnyOperationsAborted: false.into(),
             hNameMappings: std::ptr::null_mut(),
             lpszProgressTitle: PCWSTR::null(),
         };
         let ret = SHFileOperationW(&mut op);
         if ret != 0 || op.fAnyOperationsAborted.as_bool() {
-            return Err(format!("Falha ao mover arquivo para a Lixeira (código {ret})."));
+            return Err(format!(
+                "Falha ao mover arquivo para a Lixeira (código {ret})."
+            ));
         }
     }
     Ok(())
@@ -304,6 +313,9 @@ mod tests {
     #[test]
     fn accepts_normal_user_file_path() {
         let res = validate_recycle_bin_path(r"C:\Users\Example\Downloads\archive.zip");
-        assert!(res.is_ok(), "expected user file path to be accepted: {res:?}");
+        assert!(
+            res.is_ok(),
+            "expected user file path to be accepted: {res:?}"
+        );
     }
 }

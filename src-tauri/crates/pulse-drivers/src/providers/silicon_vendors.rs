@@ -1,7 +1,7 @@
 use crate::catalog_http::{validate_official_url, CatalogHttpClient};
 use crate::hwid_matcher::{
-    evaluate_candidate, normalize_driver_date, parse_hwid, rank_hwid_match,
-    DriverCandidateVerdict, HwidMatchRank,
+    evaluate_candidate, normalize_driver_date, parse_hwid, rank_hwid_match, DriverCandidateVerdict,
+    HwidMatchRank,
 };
 use crate::pnp_inventory::{DeviceCategory, PnpDeviceInfo};
 use crate::providers::ms_catalog::parse_size_label;
@@ -229,7 +229,11 @@ fn parse_generic_silicon_feed(
             .or_else(|| Some(vendor.portal_url().to_string()));
 
         return Some(DriverCandidate {
-            id: format!("{}_{}", vendor.label().to_ascii_lowercase().replace(' ', "_"), entry.id),
+            id: format!(
+                "{}_{}",
+                vendor.label().to_ascii_lowercase().replace(' ', "_"),
+                entry.id
+            ),
             device_name: device.name.clone(),
             device_hwid: primary_hwid,
             matched_hwid,
@@ -391,7 +395,11 @@ mod tests {
     fn parses_nvidia_amd_and_intel_offline_fixtures() {
         let id = sample_identity();
 
-        let nv_dev = make_gpu("NVIDIA GeForce RTX 4080", "PCI\\VEN_10DE&DEV_2704", "551.86");
+        let nv_dev = make_gpu(
+            "NVIDIA GeForce RTX 4080",
+            "PCI\\VEN_10DE&DEV_2704",
+            "551.86",
+        );
         let nv_json = r#"{
             "Success": "1",
             "IDS": [{
@@ -404,12 +412,17 @@ mod tests {
                 }
             }]
         }"#;
-        let nv_cand = parse_nvidia_ajax_json(nv_json, &nv_dev, &id).expect("NVIDIA fixture should parse");
+        let nv_cand =
+            parse_nvidia_ajax_json(nv_json, &nv_dev, &id).expect("NVIDIA fixture should parse");
         assert_eq!(nv_cand.candidate_version, "566.36");
         assert_eq!(nv_cand.verdict, DriverCandidateVerdict::Upgrade);
         assert_eq!(nv_cand.install_kind, InstallKind::VerifiedInstaller);
 
-        let amd_dev = make_gpu("AMD Radeon RX 7900 XTX", "PCI\\VEN_1002&DEV_744C", "31.0.24002.92");
+        let amd_dev = make_gpu(
+            "AMD Radeon RX 7900 XTX",
+            "PCI\\VEN_1002&DEV_744C",
+            "31.0.24002.92",
+        );
         let amd_json = r#"{
             "drivers": [{
                 "id": "adrenalin_24_12_1",
@@ -421,11 +434,16 @@ mod tests {
                 "hardware_ids": ["PCI\\VEN_1002&DEV_744C"]
             }]
         }"#;
-        let amd_cand = parse_amd_feed_json(amd_json, &amd_dev, &id).expect("AMD fixture should parse");
+        let amd_cand =
+            parse_amd_feed_json(amd_json, &amd_dev, &id).expect("AMD fixture should parse");
         assert_eq!(amd_cand.source_label, "AMD Official");
         assert_eq!(amd_cand.verdict, DriverCandidateVerdict::Upgrade);
 
-        let intel_dev = make_gpu("Intel(R) Arc(TM) A770 Graphics", "PCI\\VEN_8086&DEV_56A0", "31.0.101.5522");
+        let intel_dev = make_gpu(
+            "Intel(R) Arc(TM) A770 Graphics",
+            "PCI\\VEN_8086&DEV_56A0",
+            "31.0.101.5522",
+        );
         let intel_json = r#"{
             "drivers": [{
                 "id": "arc_101_6257",
@@ -435,19 +453,21 @@ mod tests {
                 "hardware_ids": ["PCI\\VEN_8086&DEV_56A0"]
             }]
         }"#;
-        let intel_cand = parse_intel_dsa_json(intel_json, &intel_dev, &id).expect("Intel fixture should parse");
+        let intel_cand =
+            parse_intel_dsa_json(intel_json, &intel_dev, &id).expect("Intel fixture should parse");
         assert_eq!(intel_cand.source_label, "Intel Official");
         assert_eq!(intel_cand.verdict, DriverCandidateVerdict::Upgrade);
     }
 
     #[test]
     fn offline_fallback_emits_allowlisted_official_portal() {
-        let amd_dev = make_gpu("AMD Radeon RX 7800 XT", "PCI\\VEN_1002&DEV_747E", "31.0.24002.92");
-        let fallback = build_official_portal_fallback(
-            &amd_dev,
-            SiliconVendor::Amd,
+        let amd_dev = make_gpu(
+            "AMD Radeon RX 7800 XT",
             "PCI\\VEN_1002&DEV_747E",
+            "31.0.24002.92",
         );
+        let fallback =
+            build_official_portal_fallback(&amd_dev, SiliconVendor::Amd, "PCI\\VEN_1002&DEV_747E");
         assert_eq!(fallback.install_kind, InstallKind::OfficialPortal);
         assert!(validate_official_url(&fallback.download_url).is_ok());
     }

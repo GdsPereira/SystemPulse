@@ -70,7 +70,11 @@ fn registry_and_driver_backup_manifests_roundtrip() {
         inf_name: "oem12.inf".into(),
         driver_version: "32.0.15.6636".into(),
         driver_date: "2024-12-03".into(),
-        export_dir: drv_mgr.backup_dir().join("20261206_gpu").to_string_lossy().to_string(),
+        export_dir: drv_mgr
+            .backup_dir()
+            .join("20261206_gpu")
+            .to_string_lossy()
+            .to_string(),
         exported_inf_path: None,
         created_at: "2026-12-06T15:00:00Z".into(),
     };

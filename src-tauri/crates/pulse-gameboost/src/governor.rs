@@ -5,12 +5,12 @@ use windows::Win32::Foundation::{FILETIME, HANDLE};
 use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
-    GetPriorityClass, GetProcessAffinityMask, GetProcessTimes, OpenProcess,
-    ProcessPowerThrottling, QueryFullProcessImageNameW, SetPriorityClass, SetProcessAffinityMask,
-    SetProcessInformation, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
-    PROCESS_CREATION_FLAGS, PROCESS_NAME_WIN32, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
+    GetPriorityClass, GetProcessAffinityMask, GetProcessTimes, OpenProcess, ProcessPowerThrottling,
+    QueryFullProcessImageNameW, SetPriorityClass, SetProcessAffinityMask, SetProcessInformation,
+    BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_CREATION_FLAGS, PROCESS_NAME_WIN32,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
+    PROCESS_SET_QUOTA,
 };
 
 pub fn global_ram_load_pct() -> u32 {
@@ -48,8 +48,13 @@ unsafe fn query_process_creation_time(handle: HANDLE) -> Option<u64> {
 unsafe fn query_process_image_path(handle: HANDLE) -> Option<String> {
     let mut buf = vec![0u16; 1024];
     let mut len = buf.len() as u32;
-    if QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
-        .is_ok()
+    if QueryFullProcessImageNameW(
+        handle,
+        PROCESS_NAME_WIN32,
+        PWSTR(buf.as_mut_ptr()),
+        &mut len,
+    )
+    .is_ok()
         && len > 0
     {
         return Some(String::from_utf16_lossy(&buf[..len as usize]));
@@ -70,9 +75,7 @@ pub fn process_identity_matches(
         if rec_ct != cur_ct {
             return false;
         }
-        if let (Some(rec_path), Some(cur_path)) =
-            (recorded.exe_path.as_deref(), current_exe_path)
-        {
+        if let (Some(rec_path), Some(cur_path)) = (recorded.exe_path.as_deref(), current_exe_path) {
             return rec_path.eq_ignore_ascii_case(cur_path);
         }
         return true;
@@ -152,7 +155,11 @@ pub fn contain_process(
 
         let clamped_affinity = if sys_mask != 0 {
             let masked = target_affinity & sys_mask;
-            if masked != 0 { masked } else { sys_mask }
+            if masked != 0 {
+                masked
+            } else {
+                sys_mask
+            }
         } else {
             target_affinity
         };
@@ -245,7 +252,10 @@ fn extract_guid_from_line(line: &str) -> Option<String> {
 }
 
 pub fn get_active_power_plan_guid() -> Option<String> {
-    let out = hidden_command("powercfg").arg("/getactivescheme").output().ok()?;
+    let out = hidden_command("powercfg")
+        .arg("/getactivescheme")
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -277,7 +287,9 @@ pub fn activate_high_performance_power_plan(snapshot: &mut SnapshotManager) -> O
     };
 
     snapshot.record_power_plan_if_unset(current);
-    let set_res = hidden_command("powercfg").args(["/setactive", target]).output();
+    let set_res = hidden_command("powercfg")
+        .args(["/setactive", target])
+        .output();
     if matches!(set_res, Ok(o) if o.status.success()) {
         Some(target.to_string())
     } else {
@@ -287,7 +299,9 @@ pub fn activate_high_performance_power_plan(snapshot: &mut SnapshotManager) -> O
 
 pub fn restore_power_plan(snapshot: &mut SnapshotManager) {
     if let Some(orig) = snapshot.state.original_power_plan_guid.clone() {
-        let _ = hidden_command("powercfg").args(["/setactive", &orig]).output();
+        let _ = hidden_command("powercfg")
+            .args(["/setactive", &orig])
+            .output();
         snapshot.clear_power_plan();
     }
 }
