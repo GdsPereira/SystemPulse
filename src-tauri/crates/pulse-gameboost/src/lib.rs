@@ -13,10 +13,101 @@ use models::{
     ActiveGameInfo, CpuTopologyInfo, DashboardSnapshot, GameModeState, GpuTelemetry, ProcessMetric,
 };
 use network::NetworkMonitor;
-use pulse_common::{is_elevated, is_run_at_startup_enabled};
+use pulse_common::{
+    decode_windows_output, hidden_command, is_elevated, is_run_at_startup_enabled,
+    set_run_at_startup,
+};
 use pulse_safety::snapshot::{AppConfig, SnapshotManager, TurboProfile};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+pub const LOGON_AUTOSTART_TASK_NAME: &str = "SystemPulse-Logon-Autostart";
+
+/// Checks whether SystemPulse logon autostart is enabled via Task Scheduler
+/// (preferred) or the legacy HKCU Run registry key.
+pub fn is_logon_autostart_enabled() -> bool {
+    let task_exists = hidden_command("schtasks.exe")
+        .args(["/Query", "/TN", LOGON_AUTOSTART_TASK_NAME])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if task_exists {
+        return true;
+    }
+    is_run_at_startup_enabled()
+}
+
+/// Configures SystemPulse `--minimized` logon autostart using Windows Task Scheduler
+/// (`/SC ONLOGON`), cleaning up any legacy HKCU Run entry and falling back cleanly
+/// to HKCU Run when Task Scheduler denies non-elevated `ONLOGON` creation.
+pub fn set_logon_autostart(enable: bool) -> Result<(), String> {
+    if !enable {
+        let _ = hidden_command("schtasks.exe")
+            .args(["/Delete", "/TN", LOGON_AUTOSTART_TASK_NAME, "/F"])
+            .output();
+        let _ = set_run_at_startup(false);
+        if is_logon_autostart_enabled() {
+            return Err("Não foi possível remover a inicialização automática do SystemPulse.".into());
+        }
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("Falha ao obter caminho do executável: {e}"))?;
+    let run_cmd = format!("\"{}\" --minimized", exe.display());
+
+    // Remove legacy HKCU Run entry first so we never launch twice.
+    let _ = set_run_at_startup(false);
+
+    let mut args: Vec<String> = vec![
+        "/Create".into(),
+        "/TN".into(),
+        LOGON_AUTOSTART_TASK_NAME.into(),
+        "/TR".into(),
+        run_cmd,
+        "/SC".into(),
+        "ONLOGON".into(),
+    ];
+
+    if let (Ok(domain), Ok(user)) = (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+        if !user.trim().is_empty() {
+            let full_user = if domain.trim().is_empty() {
+                user
+            } else {
+                format!("{domain}\\{user}")
+            };
+            args.push("/RU".into());
+            args.push(full_user);
+        }
+    }
+
+    if is_elevated() {
+        args.push("/RL".into());
+        args.push("HIGHEST".into());
+    }
+    args.push("/F".into());
+
+    let out = hidden_command("schtasks.exe").args(&args).output();
+    match out {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => {
+            // Non-elevated shells may be denied ONLOGON task creation; fall back to HKCU Run
+            // which works reliably under `asInvoker`.
+            if !is_elevated() {
+                set_run_at_startup(true)
+            } else {
+                let stderr = decode_windows_output(&o.stderr);
+                Err(format!(
+                    "Agendador de Tarefas recusou a inicialização automática: {}",
+                    stderr.trim()
+                ))
+            }
+        }
+        Err(_) => set_run_at_startup(true),
+    }
+}
 
 pub struct GameBoostDaemon {
     pub mode: GameModeState,
@@ -48,23 +139,19 @@ impl Default for GameBoostDaemon {
 }
 
 impl GameBoostDaemon {
+    /// Fast, non-blocking constructor suitable for synchronous startup.
+    /// Heavy subprocess checks and dirty snapshot recovery are deferred to
+    /// [`initialize_daemon_async`].
     pub fn new() -> Self {
+        Self::new_at(SnapshotManager::default_app_dir())
+    }
+
+    pub fn new_at(app_dir: PathBuf) -> Self {
         let topo = topology::detect_cpu_topology();
-        let mut snapshot = SnapshotManager::new_at(SnapshotManager::default_app_dir());
-        let mut config = snapshot.load_config();
-        config.run_at_startup = is_run_at_startup_enabled();
-
-        if snapshot.has_pending_os_changes() {
-            recover_dirty_snapshot(&mut snapshot);
-        }
-
-        let mut net = NetworkMonitor::new();
-        let (_, dns_servers) = network::read_active_dns_servers();
-        net.active_dns = dns_servers;
-        net.mmcss_active = network::is_mmcss_unthrottled();
-
+        let snapshot = SnapshotManager::new_at(app_dir);
+        let config = snapshot.load_config();
+        let net = NetworkMonitor::new();
         let analyzer = ImpactAnalyzer::new(topo.total_logical);
-        let (initial_gpu, _) = gpu::query_gpu_snapshot();
 
         Self {
             mode: GameModeState::Idle,
@@ -72,7 +159,7 @@ impl GameBoostDaemon {
             game_started_instant: None,
             manual_override: None,
             topology: topo,
-            gpu: initial_gpu,
+            gpu: GpuTelemetry::default(),
             analyzer,
             snapshot,
             config,
@@ -87,6 +174,57 @@ impl GameBoostDaemon {
             ram_total_gb: 0.0,
             ram_used_pct: 0.0,
             last_status_message: None,
+        }
+    }
+}
+
+/// Runs heavy startup initialization (dirty snapshot recovery, Task Scheduler
+/// autostart check, DNS/MMCSS probing, initial GPU snapshot) off the async
+/// runtime and without holding the daemon mutex while subprocesses execute.
+pub async fn initialize_daemon_async(daemon: Arc<Mutex<GameBoostDaemon>>) {
+    let dirty_recovery_input = {
+        if let Ok(guard) = daemon.lock() {
+            if guard.snapshot.has_pending_os_changes() {
+                Some((
+                    guard.snapshot.base_dir().to_path_buf(),
+                    guard.snapshot.state.clone(),
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+
+    let init_result = tokio::task::spawn_blocking(move || {
+        let recovered = if let Some((base_dir, state)) = dirty_recovery_input {
+            let mut recovery_snapshot = SnapshotManager::new_at(base_dir);
+            recovery_snapshot.state = state;
+            recover_dirty_snapshot(&mut recovery_snapshot);
+            true
+        } else {
+            false
+        };
+
+        let run_at_startup = is_logon_autostart_enabled();
+        let (_, dns_servers) = network::read_active_dns_servers();
+        let mmcss_active = network::is_mmcss_unthrottled();
+        let (initial_gpu, _) = gpu::query_gpu_snapshot();
+
+        (recovered, run_at_startup, dns_servers, mmcss_active, initial_gpu)
+    })
+    .await;
+
+    if let Ok((recovered, run_at_startup, dns_servers, mmcss_active, initial_gpu)) = init_result {
+        if let Ok(mut guard) = daemon.lock() {
+            if recovered {
+                guard.snapshot.clear_all();
+            }
+            guard.config.run_at_startup = run_at_startup;
+            guard.network.active_dns = dns_servers;
+            guard.network.mmcss_active = mmcss_active;
+            guard.gpu = initial_gpu;
         }
     }
 }
@@ -433,4 +571,33 @@ pub fn run_background_tick(
     }
 
     d.last_metrics = sample.metrics;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn daemon_new_at_is_fast_and_starts_idle() {
+        let dir = std::env::temp_dir().join(format!(
+            "systempulse_daemon_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let started = Instant::now();
+        let daemon = GameBoostDaemon::new_at(dir.clone());
+        let elapsed = started.elapsed();
+
+        assert_eq!(daemon.mode, GameModeState::Idle);
+        assert!(daemon.active_game.is_none());
+        assert_eq!(daemon.snapshot.base_dir(), dir.as_path());
+        // Constructor must not invoke heavy subprocesses like PowerShell/schtasks/WMI.
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "GameBoostDaemon::new_at took too long: {elapsed:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

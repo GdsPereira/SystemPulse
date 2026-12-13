@@ -154,9 +154,23 @@ where
     let tuner_fut = tokio::task::spawn_blocking(get_tuner_overview);
     let ping_fut = network::probe_latency_ms("1.1.1.1", 1000);
     let dns_fut = tokio::task::spawn_blocking(network::read_active_dns_servers);
+    let backup_dir = app_data_dir.to_path_buf();
+    let disk_and_backups_fut = tokio::task::spawn_blocking(move || {
+        let free_c = system_drive_free_pct();
+        let reg_backups = pulse_safety::reg_backup::RegBackupManager::new(&backup_dir).list_backups();
+        let drv_backups =
+            pulse_safety::driver_backup::DriverBackupManager::new(&backup_dir).list_backups();
+        (free_c, !reg_backups.is_empty() || !drv_backups.is_empty())
+    });
 
-    let (cleaner_res, drivers_res, tuner_res, ping_ms, dns_res) =
-        tokio::join!(cleaner_fut, drivers_fut, tuner_fut, ping_fut, dns_fut);
+    let (cleaner_res, drivers_res, tuner_res, ping_ms, dns_res, disk_and_backups_res) = tokio::join!(
+        cleaner_fut,
+        drivers_fut,
+        tuner_fut,
+        ping_fut,
+        dns_fut,
+        disk_and_backups_fut
+    );
 
     on_progress(ScanProgressEvent {
         module: "care".into(),
@@ -182,14 +196,33 @@ where
         Ok(snapshot) => snapshot,
         Err(error) => {
             scan_issues.push(format!("Drivers não avaliados: {error}"));
-            scan_local_drivers_and_runtimes()
+            DriverSuiteSnapshot {
+                devices: Vec::new(),
+                gpu_summaries: Vec::new(),
+                runtimes: Vec::new(),
+                wua: pulse_drivers::wua_search::WuaSearchOutcome::Unavailable {
+                    reason: format!("Varredura de drivers interrompida: {error}"),
+                },
+                total_devices: 0,
+                problem_devices_count: 0,
+                missing_runtimes_count: 0,
+            }
         }
     };
     let tuner_overview = match tuner_res {
         Ok(overview) => overview,
         Err(error) => {
             scan_issues.push(format!("Inicialização e ajustes não avaliados: {error}"));
-            get_tuner_overview()
+            TunerOverview {
+                startup_items: Vec::new(),
+                tweaks: Vec::new(),
+                performance: pulse_tuner::PerformanceOverview {
+                    total_memory_bytes: 0,
+                    available_memory_bytes: 0,
+                    wsl_installed: false,
+                    wsl_running_distros: Vec::new(),
+                },
+            }
         }
     };
     let (ping_ms, active_dns) = match (ping_ms, dns_res) {
@@ -197,6 +230,13 @@ where
         (ping, Err(error)) => {
             scan_issues.push(format!("DNS não avaliado: {error}"));
             (ping, Vec::new())
+        }
+    };
+    let (free_c_pct, has_backup) = match disk_and_backups_res {
+        Ok(vals) => vals,
+        Err(error) => {
+            scan_issues.push(format!("Disco e backups não avaliados: {error}"));
+            (None, false)
         }
     };
 
@@ -216,15 +256,9 @@ where
         .find(|t| t.id == "windows_game_mode")
         .map(|t| !t.enabled)
         .unwrap_or(false);
-    let free_c_pct = system_drive_free_pct();
     if free_c_pct.is_none() {
         scan_issues.push("Espaço livre do volume do Windows não pôde ser lido.".into());
     }
-
-    let reg_backups = pulse_safety::reg_backup::RegBackupManager::new(app_data_dir).list_backups();
-    let drv_backups =
-        pulse_safety::driver_backup::DriverBackupManager::new(app_data_dir).list_backups();
-    let has_backup = !reg_backups.is_empty() || !drv_backups.is_empty();
 
     let mut score = compute_health_score(&HealthScoreInput {
         problem_devices: driver_snapshot.problem_devices_count,
@@ -388,33 +422,65 @@ pub async fn apply_one_click_care(
     }
 
     let new_scan = run_one_click_scan(app_data_dir, |_| {}).await;
-    if let Some(report) = cleaner_report.as_ref() {
-        let _ = pulse_safety::change_history::record_change(
-            app_data_dir,
-            "one_click_cleaner",
-            &format!(
-                "{} arquivos removidos; {} bytes liberados; {} arquivos bloqueados",
-                report.files_deleted, report.bytes_freed, report.files_skipped_locked
-            ),
-            true,
-            false,
-            None,
-        );
-    }
-    for tweak in &tweaks_applied {
-        let _ = pulse_safety::change_history::record_change(
-            app_data_dir,
-            "system_tweak",
-            tweak,
-            true,
-            true,
-            Some("Desative o mesmo ajuste na página Acelerar & Boot."),
-        );
-    }
+    let audit_dir = app_data_dir.to_path_buf();
+    let cleaner_summary = cleaner_report.as_ref().map(|report| {
+        format!(
+            "{} arquivos removidos; {} bytes liberados; {} arquivos bloqueados",
+            report.files_deleted, report.bytes_freed, report.files_skipped_locked
+        )
+    });
+    let tweaks_for_audit = tweaks_applied.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Some(summary) = cleaner_summary {
+            let _ = pulse_safety::change_history::record_change(
+                &audit_dir,
+                "one_click_cleaner",
+                &summary,
+                true,
+                false,
+                None,
+            );
+        }
+        for tweak in &tweaks_for_audit {
+            let _ = pulse_safety::change_history::record_change(
+                &audit_dir,
+                "system_tweak",
+                tweak,
+                true,
+                true,
+                Some("Desative o mesmo ajuste na página Acelerar & Boot."),
+            );
+        }
+    })
+    .await;
     OneClickFixReport {
         cleaner_report,
         tweaks_applied,
         restore_point_message: rp_msg,
         new_scan,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_health_score_excellent_when_clean() {
+        let score = compute_health_score(&HealthScoreInput {
+            problem_devices: 0,
+            generic_display_devices: 0,
+            missing_runtimes: 0,
+            reclaimable_bytes: 0,
+            registry_issues: 0,
+            high_impact_startup_active: 1,
+            hags_or_gamemode_missing: false,
+            free_system_drive_pct: Some(50.0),
+            ping_ms: Some(15.0),
+            has_restore_point_or_backup: true,
+        });
+        assert_eq!(score.total_score, 100);
+        assert_eq!(score.grade_label, "Excelente");
+        assert!(!score.is_partial);
     }
 }

@@ -4,27 +4,57 @@ pub mod commands;
 use pulse_cleaner::scan_cleaner;
 use pulse_common::is_elevated;
 use pulse_drivers::scan_local_drivers_and_runtimes;
-use pulse_gameboost::models::{GameModeState, GpuTelemetry};
+use pulse_gameboost::models::{DashboardSnapshot, GameModeState, GpuTelemetry};
 use pulse_gameboost::{
-    enter_gaming_mode, exit_gaming_mode, game_watcher, gpu, network, perform_full_rollback,
-    run_background_tick, topology, GameBoostDaemon,
+    build_dashboard_snapshot, enter_gaming_mode, exit_gaming_mode, game_watcher, gpu,
+    initialize_daemon_async, network, perform_full_rollback, run_background_tick, topology,
+    GameBoostDaemon,
 };
 use pulse_safety::snapshot::{AppConfig, SnapshotManager};
 use pulse_tuner::get_tuner_overview;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 pub static SHOULD_EXIT: AtomicBool = AtomicBool::new(false);
 
+pub struct CachedDashboard {
+    pub snapshot: DashboardSnapshot,
+    pub game_started_instant: Option<Instant>,
+}
+
 pub struct AppState {
+    pub app_dir: PathBuf,
     pub daemon: Arc<Mutex<GameBoostDaemon>>,
+    pub cached_snapshot: Arc<RwLock<CachedDashboard>>,
     pub repair_running: Arc<AtomicBool>,
     pub disk_scan_cancel: Arc<AtomicBool>,
+    pub disk_scan_in_progress: Arc<AtomicBool>,
+}
+
+pub fn refresh_cached_snapshot(cached: &RwLock<CachedDashboard>, daemon: &GameBoostDaemon) {
+    let snap = build_dashboard_snapshot(daemon);
+    let started = daemon.game_started_instant;
+    if let Ok(mut guard) = cached.write() {
+        guard.snapshot = snap;
+        guard.game_started_instant = started;
+    }
+}
+
+pub fn read_cached_snapshot(cached: &RwLock<CachedDashboard>) -> Result<DashboardSnapshot, String> {
+    let guard = cached
+        .read()
+        .map_err(|_| "Cache de snapshot bloqueado.".to_string())?;
+    let mut snap = guard.snapshot.clone();
+    if let (Some(ref mut g), Some(started)) = (&mut snap.active_game, guard.game_started_instant) {
+        g.elapsed_secs = started.elapsed().as_secs();
+    }
+    Ok(snap)
 }
 
 pub fn open_or_focus_main_window(app: &tauri::AppHandle) {
@@ -89,14 +119,25 @@ pub fn run_self_test() -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let start_minimized = std::env::args().any(|a| a == "--minimized");
-    let daemon = Arc::new(Mutex::new(GameBoostDaemon::new()));
+    let app_dir = SnapshotManager::default_app_dir();
+    let initial_daemon = GameBoostDaemon::new_at(app_dir.clone());
+    let initial_snapshot = CachedDashboard {
+        snapshot: build_dashboard_snapshot(&initial_daemon),
+        game_started_instant: initial_daemon.game_started_instant,
+    };
+    let daemon = Arc::new(Mutex::new(initial_daemon));
+    let cached_snapshot = Arc::new(RwLock::new(initial_snapshot));
     let daemon_loop = Arc::clone(&daemon);
+    let cache_loop = Arc::clone(&cached_snapshot);
 
     let app = tauri::Builder::default()
         .manage(AppState {
+            app_dir,
             daemon: Arc::clone(&daemon),
+            cached_snapshot: Arc::clone(&cached_snapshot),
             repair_running: Arc::new(AtomicBool::new(false)),
             disk_scan_cancel: Arc::new(AtomicBool::new(false)),
+            disk_scan_in_progress: Arc::new(AtomicBool::new(false)),
         })
         .invoke_handler(tauri::generate_handler![
             commands::cmd_run_one_click_scan,
@@ -192,6 +233,7 @@ pub fn run() {
             let tray_icon = tauri::image::Image::from_bytes(icon_bytes)?;
 
             let tray_daemon = Arc::clone(&daemon);
+            let tray_cache = Arc::clone(&cached_snapshot);
             TrayIconBuilder::with_id("systempulse-tray")
                 .icon(tray_icon)
                 .tooltip("SystemPulse — Suíte & GamePulse")
@@ -210,49 +252,90 @@ pub fn run() {
                 .on_menu_event(move |app_handle, event| match event.id().as_ref() {
                     "open" => open_or_focus_main_window(app_handle),
                     "toggle_game" => {
-                        if let Ok(mut guard) = tray_daemon.lock() {
-                            if guard.mode == GameModeState::Gaming {
-                                guard.manual_override = None;
-                                exit_gaming_mode(&mut guard);
-                            } else {
-                                guard.manual_override = Some("Modo Jogo Manual".into());
-                                enter_gaming_mode(
-                                    &mut guard,
-                                    None,
-                                    "Modo Jogo Manual".into(),
-                                    None,
-                                    true,
-                                );
-                            }
-                        }
+                        let d = Arc::clone(&tray_daemon);
+                        let c = Arc::clone(&tray_cache);
+                        tauri::async_runtime::spawn(async move {
+                            let _ = tokio::task::spawn_blocking(move || {
+                                if let Ok(mut guard) = d.lock() {
+                                    if guard.mode == GameModeState::Gaming {
+                                        guard.manual_override = None;
+                                        exit_gaming_mode(&mut guard);
+                                    } else {
+                                        guard.manual_override = Some("Modo Jogo Manual".into());
+                                        enter_gaming_mode(
+                                            &mut guard,
+                                            None,
+                                            "Modo Jogo Manual".into(),
+                                            None,
+                                            true,
+                                        );
+                                    }
+                                    refresh_cached_snapshot(&c, &guard);
+                                }
+                            })
+                            .await;
+                        });
                     }
                     "rollback" => {
-                        if let Ok(mut guard) = tray_daemon.lock() {
-                            guard.manual_override = None;
-                            perform_full_rollback(&mut guard);
-                        }
+                        let d = Arc::clone(&tray_daemon);
+                        let c = Arc::clone(&tray_cache);
+                        tauri::async_runtime::spawn(async move {
+                            let _ = tokio::task::spawn_blocking(move || {
+                                if let Ok(mut guard) = d.lock() {
+                                    guard.manual_override = None;
+                                    perform_full_rollback(&mut guard);
+                                    refresh_cached_snapshot(&c, &guard);
+                                }
+                            })
+                            .await;
+                        });
                     }
                     "quit" => {
-                        if let Ok(mut guard) = tray_daemon.lock() {
-                            guard.manual_override = None;
-                            perform_full_rollback(&mut guard);
-                        }
-                        SHOULD_EXIT.store(true, Ordering::SeqCst);
-                        app_handle.exit(0);
+                        let d = Arc::clone(&tray_daemon);
+                        let handle = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = tokio::task::spawn_blocking(move || {
+                                if let Ok(mut guard) = d.lock() {
+                                    guard.manual_override = None;
+                                    perform_full_rollback(&mut guard);
+                                }
+                            })
+                            .await;
+                            SHOULD_EXIT.store(true, Ordering::SeqCst);
+                            handle.exit(0);
+                        });
                     }
                     _ => {}
                 })
                 .build(app)?;
 
             tauri::async_runtime::spawn(async move {
+                // Async startup initialization (dirty recovery, Task Scheduler autostart,
+                // active DNS, MMCSS, initial GPU telemetry) without blocking Tauri setup.
+                initialize_daemon_async(Arc::clone(&daemon_loop)).await;
+                {
+                    let d = Arc::clone(&daemon_loop);
+                    let c = Arc::clone(&cache_loop);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Ok(guard) = d.lock() {
+                            refresh_cached_snapshot(&c, &guard);
+                        }
+                    })
+                    .await;
+                }
+
                 loop {
                     let ping_ms = network::probe_latency_ms("1.1.1.1", 1000).await;
-                    let (gpu_tel, gpu_procs) = tokio::task::spawn_blocking(gpu::query_gpu_snapshot)
-                        .await
-                        .unwrap_or_else(|_| (GpuTelemetry::default(), HashMap::new()));
-                    let sleep_ms = {
-                        if let Ok(mut guard) = daemon_loop.lock() {
+                    let (gpu_tel, gpu_procs) =
+                        tokio::task::spawn_blocking(gpu::query_gpu_snapshot)
+                            .await
+                            .unwrap_or_else(|_| (GpuTelemetry::default(), HashMap::new()));
+                    let d_tick = Arc::clone(&daemon_loop);
+                    let c_tick = Arc::clone(&cache_loop);
+                    let sleep_ms = tokio::task::spawn_blocking(move || {
+                        if let Ok(mut guard) = d_tick.lock() {
                             run_background_tick(&mut guard, ping_ms, gpu_tel, gpu_procs);
+                            refresh_cached_snapshot(&c_tick, &guard);
                             if guard.mode == GameModeState::Gaming {
                                 2500
                             } else {
@@ -261,7 +344,9 @@ pub fn run() {
                         } else {
                             4000
                         }
-                    };
+                    })
+                    .await
+                    .unwrap_or(4000);
                     tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
                 }
             });

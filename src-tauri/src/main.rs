@@ -74,10 +74,15 @@ fn main() {
         match systempulse_lib::run_self_test() {
             Ok(json) => {
                 println!("{json}");
-                if let Ok(exe) = std::env::current_exe() {
-                    if let Some(dir) = exe.parent() {
-                        let _ = std::fs::write(dir.join("self_test_report.json"), &json);
-                    }
+                let written_near_exe = std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| exe.parent().map(|dir| dir.join("self_test_report.json")))
+                    .map(|path| std::fs::write(&path, &json).is_ok())
+                    .unwrap_or(false);
+                if !written_near_exe {
+                    let fallback = pulse_safety::snapshot::SnapshotManager::default_app_dir()
+                        .join("self_test_report.json");
+                    let _ = std::fs::write(fallback, &json);
                 }
                 std::process::exit(0);
             }
