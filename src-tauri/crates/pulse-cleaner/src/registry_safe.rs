@@ -331,65 +331,179 @@ pub fn scan_safe_registry() -> Vec<SafeRegistryFinding> {
     findings
 }
 
-pub fn delete_findings_with_backup(
-    findings: &[SafeRegistryFinding],
-    reg_mgr: &RegBackupManager,
-) -> (usize, usize, Option<String>) {
-    if findings.is_empty() {
-        return (0, 0, None);
-    }
+#[derive(Debug, Clone, Default)]
+pub struct RegistryDeleteOutcome {
+    pub removed: usize,
+    pub skipped: usize,
+    pub last_backup_id: Option<String>,
+    pub errors: Vec<String>,
+}
 
-    // Best-effort backup of every unique subkey touched
-    let mut backed_up_keys = std::collections::HashSet::new();
-    let mut last_backup_id = None;
-    for f in findings {
-        let full_key = format!("{}\\{}", f.hive, f.subkey);
-        if backed_up_keys.insert(full_key.clone()) {
-            if let Ok(entry) = reg_mgr.export_key(&full_key, "SafeCleaner") {
-                last_backup_id = Some(entry.id);
-            }
-        }
-    }
-
-    let mut removed = 0usize;
-    let mut skipped = 0usize;
-    for f in findings {
-        let root = if f.hive == "HKLM" {
-            HKEY_LOCAL_MACHINE
-        } else {
-            HKEY_CURRENT_USER
-        };
-        let ok = unsafe {
-            if let Some(ref val_name) = f.value_name {
-                let wsub = to_wide_null(&f.subkey);
-                let mut hkey = HKEY::default();
-                if RegOpenKeyExW(root, PCWSTR(wsub.as_ptr()), 0, KEY_WRITE, &mut hkey).is_ok() {
-                    let _guard = SafeHKey(hkey);
-                    let wval = to_wide_null(val_name);
-                    RegDeleteValueW(hkey, PCWSTR(wval.as_ptr())).is_ok()
-                } else {
-                    false
-                }
-            } else if let Some((parent, child)) = f.subkey.rsplit_once('\\') {
-                let wparent = to_wide_null(parent);
-                let mut hkey = HKEY::default();
-                if RegOpenKeyExW(root, PCWSTR(wparent.as_ptr()), 0, KEY_WRITE, &mut hkey).is_ok() {
-                    let _guard = SafeHKey(hkey);
-                    let wchild = to_wide_null(child);
-                    RegDeleteKeyW(hkey, PCWSTR(wchild.as_ptr())).is_ok()
-                } else {
-                    false
-                }
+fn delete_single_finding(f: &SafeRegistryFinding) -> bool {
+    let root = if f.hive == "HKLM" {
+        HKEY_LOCAL_MACHINE
+    } else {
+        HKEY_CURRENT_USER
+    };
+    unsafe {
+        if let Some(ref val_name) = f.value_name {
+            let wsub = to_wide_null(&f.subkey);
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(root, PCWSTR(wsub.as_ptr()), 0, KEY_WRITE, &mut hkey).is_ok() {
+                let _guard = SafeHKey(hkey);
+                let wval = to_wide_null(val_name);
+                RegDeleteValueW(hkey, PCWSTR(wval.as_ptr())).is_ok()
             } else {
                 false
             }
-        };
-        if ok {
-            removed += 1;
+        } else if let Some((parent, child)) = f.subkey.rsplit_once('\\') {
+            let wparent = to_wide_null(parent);
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(root, PCWSTR(wparent.as_ptr()), 0, KEY_WRITE, &mut hkey).is_ok() {
+                let _guard = SafeHKey(hkey);
+                let wchild = to_wide_null(child);
+                RegDeleteKeyW(hkey, PCWSTR(wchild.as_ptr())).is_ok()
+            } else {
+                false
+            }
         } else {
-            skipped += 1;
+            false
+        }
+    }
+}
+
+fn delete_findings_with_ops<E, D>(
+    findings: &[SafeRegistryFinding],
+    mut export_key: E,
+    mut delete_finding: D,
+) -> RegistryDeleteOutcome
+where
+    E: FnMut(&str, &str) -> Result<String, String>,
+    D: FnMut(&SafeRegistryFinding) -> bool,
+{
+    let mut outcome = RegistryDeleteOutcome::default();
+    if findings.is_empty() {
+        return outcome;
+    }
+
+    // Mandatory backup of every unique subkey before any deletion is attempted.
+    let mut backup_results: std::collections::HashMap<String, Result<String, String>> =
+        std::collections::HashMap::new();
+    for f in findings {
+        let full_key = format!("{}\\{}", f.hive, f.subkey);
+        if !backup_results.contains_key(&full_key) {
+            match export_key(&full_key, "SafeCleaner") {
+                Ok(backup_id) => {
+                    outcome.last_backup_id = Some(backup_id.clone());
+                    backup_results.insert(full_key, Ok(backup_id));
+                }
+                Err(err) => {
+                    outcome.errors.push(format!(
+                        "Backup obrigatório do registro falhou para '{full_key}' — exclusão abortada: {err}"
+                    ));
+                    backup_results.insert(full_key, Err(err));
+                }
+            }
         }
     }
 
-    (removed, skipped, last_backup_id)
+    for f in findings {
+        let full_key = format!("{}\\{}", f.hive, f.subkey);
+        if !matches!(backup_results.get(&full_key), Some(Ok(_))) {
+            outcome.skipped += 1;
+            continue;
+        }
+        if delete_finding(f) {
+            outcome.removed += 1;
+        } else {
+            outcome.skipped += 1;
+        }
+    }
+
+    outcome
+}
+
+pub fn delete_findings_with_backup(
+    findings: &[SafeRegistryFinding],
+    reg_mgr: &RegBackupManager,
+) -> RegistryDeleteOutcome {
+    delete_findings_with_ops(
+        findings,
+        |key, label| reg_mgr.export_key(key, label).map(|entry| entry.id),
+        delete_single_finding,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_finding(id: &str, subkey: &str) -> SafeRegistryFinding {
+        SafeRegistryFinding {
+            id: id.into(),
+            rule: RegistryRule::OrphanRunEntry,
+            hive: "HKCU".into(),
+            subkey: subkey.into(),
+            value_name: Some("OrphanApp".into()),
+            target_path: r"C:\Missing\app.exe".into(),
+            display_label: "OrphanApp".into(),
+            requires_admin: false,
+        }
+    }
+
+    #[test]
+    fn failed_backup_prevents_registry_deletion() {
+        let findings = vec![
+            sample_finding("1", r"Software\Microsoft\Windows\CurrentVersion\Run"),
+            sample_finding("2", r"Software\Microsoft\Windows\CurrentVersion\Run"),
+        ];
+        let mut delete_attempts = 0usize;
+
+        let outcome = delete_findings_with_ops(
+            &findings,
+            |key, _| Err(format!("disk full exporting {key}")),
+            |_| {
+                delete_attempts += 1;
+                true
+            },
+        );
+
+        assert_eq!(delete_attempts, 0, "must never delete when backup fails");
+        assert_eq!(outcome.removed, 0);
+        assert_eq!(outcome.skipped, 2);
+        assert!(outcome.last_backup_id.is_none());
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(outcome.errors[0].contains("disk full"));
+    }
+
+    #[test]
+    fn only_keys_with_successful_backup_are_deleted() {
+        let findings = vec![
+            sample_finding("ok", r"Software\Test\SafeKey"),
+            sample_finding("fail", r"Software\Test\BlockedKey"),
+        ];
+        let mut deleted_ids = Vec::new();
+
+        let outcome = delete_findings_with_ops(
+            &findings,
+            |key, _| {
+                if key.ends_with("SafeKey") {
+                    Ok("backup_001".into())
+                } else {
+                    Err("access denied".into())
+                }
+            },
+            |f| {
+                deleted_ids.push(f.id.clone());
+                true
+            },
+        );
+
+        assert_eq!(deleted_ids, vec!["ok".to_string()]);
+        assert_eq!(outcome.removed, 1);
+        assert_eq!(outcome.skipped, 1);
+        assert_eq!(outcome.last_backup_id.as_deref(), Some("backup_001"));
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(outcome.errors[0].contains("BlockedKey"));
+    }
 }

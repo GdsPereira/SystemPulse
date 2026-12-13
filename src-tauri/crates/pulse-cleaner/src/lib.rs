@@ -66,16 +66,32 @@ struct DiskTargetDef {
     paths: Vec<PathBuf>,
 }
 
-fn build_disk_targets() -> Vec<DiskTargetDef> {
-    let local_app = std::env::var("LOCALAPPDATA")
+fn build_disk_targets_with_env(
+    local_app_env: Option<&str>,
+    user_temp: PathBuf,
+    win_dir_env: Option<&str>,
+) -> Vec<DiskTargetDef> {
+    let local_app: Option<PathBuf> = local_app_env
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_default();
-    let user_temp = std::env::temp_dir();
-    let win_dir = std::env::var("WINDIR")
+        .filter(|p| p.is_absolute());
+    let win_dir: PathBuf = win_dir_env
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(r"C:\Windows"));
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
 
-    vec![
+    let mut windows_temp_paths = vec![win_dir.join("Temp"), win_dir.join("Minidump")];
+    if let Some(ref local) = local_app {
+        windows_temp_paths.push(local.join("CrashDumps"));
+    }
+    windows_temp_paths.push(PathBuf::from(
+        r"C:\ProgramData\Microsoft\Windows\WER\ReportArchive",
+    ));
+
+    let mut targets = vec![
         DiskTargetDef {
             id: "user_temp",
             name: "Arquivos Temporários do Usuário",
@@ -95,12 +111,7 @@ fn build_disk_targets() -> Vec<DiskTargetDef> {
             requires_admin: true,
             selected_by_default: true,
             min_age: Duration::from_secs(24 * 3600),
-            paths: vec![
-                win_dir.join("Temp"),
-                win_dir.join("Minidump"),
-                local_app.join("CrashDumps"),
-                PathBuf::from(r"C:\ProgramData\Microsoft\Windows\WER\ReportArchive"),
-            ],
+            paths: windows_temp_paths,
         },
         DiskTargetDef {
             id: "windows_update_cache",
@@ -112,7 +123,10 @@ fn build_disk_targets() -> Vec<DiskTargetDef> {
             min_age: Duration::from_secs(48 * 3600),
             paths: vec![win_dir.join("SoftwareDistribution").join("Download")],
         },
-        DiskTargetDef {
+    ];
+
+    if let Some(ref local) = local_app {
+        targets.push(DiskTargetDef {
             id: "gpu_shader_cache",
             name: "Caches de Shaders DirectX / GPU",
             description:
@@ -122,13 +136,25 @@ fn build_disk_targets() -> Vec<DiskTargetDef> {
             selected_by_default: false,
             min_age: Duration::ZERO,
             paths: vec![
-                local_app.join("D3DSCache"),
-                local_app.join("NVIDIA").join("DXCache"),
-                local_app.join("NVIDIA").join("GLCache"),
-                local_app.join("AMD").join("DxCache"),
+                local.join("D3DSCache"),
+                local.join("NVIDIA").join("DXCache"),
+                local.join("NVIDIA").join("GLCache"),
+                local.join("AMD").join("DxCache"),
             ],
-        },
-    ]
+        });
+    }
+
+    targets
+}
+
+fn build_disk_targets() -> Vec<DiskTargetDef> {
+    let local_app = std::env::var("LOCALAPPDATA").ok();
+    let win_dir = std::env::var("WINDIR").ok();
+    build_disk_targets_with_env(
+        local_app.as_deref(),
+        std::env::temp_dir(),
+        win_dir.as_deref(),
+    )
 }
 
 pub fn scan_cleaner() -> CleanPreview {
@@ -299,10 +325,11 @@ pub fn execute_cleaner(selected_category_ids: &[String], app_data_dir: &Path) ->
             .filter(|f| !f.requires_admin || elevated)
             .collect();
         let reg_mgr = RegBackupManager::new(app_data_dir);
-        let (removed, skipped, backup_id) = delete_findings_with_backup(&eligible, &reg_mgr);
-        report.registry_removed = removed;
-        report.registry_skipped = skipped;
-        report.reg_backup_id = backup_id;
+        let outcome = delete_findings_with_backup(&eligible, &reg_mgr);
+        report.registry_removed = outcome.removed;
+        report.registry_skipped = outcome.skipped;
+        report.reg_backup_id = outcome.last_backup_id;
+        report.messages.extend(outcome.errors);
     }
 
     report
@@ -323,5 +350,63 @@ pub fn run_scheduled_user_temp_cleanup() -> CleanReport {
             "Manutenção mensal limitada a arquivos temporários do usuário com mais de sete dias."
                 .into(),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_disk_targets_with_env;
+    use std::path::PathBuf;
+
+    #[test]
+    fn missing_or_empty_localappdata_produces_no_relative_targets() {
+        for local_app in [None, Some(""), Some("   "), Some("relative\\dir")] {
+            let targets = build_disk_targets_with_env(
+                local_app,
+                PathBuf::from(r"C:\Users\Test\AppData\Local\Temp"),
+                Some(r"C:\Windows"),
+            );
+            assert!(
+                !targets.iter().any(|t| t.id == "gpu_shader_cache"),
+                "gpu_shader_cache must be skipped when LOCALAPPDATA is {local_app:?}"
+            );
+            for target in &targets {
+                for p in &target.paths {
+                    assert!(
+                        p.is_absolute(),
+                        "target '{}' produced relative path {:?} for LOCALAPPDATA={local_app:?}",
+                        target.id,
+                        p
+                    );
+                    assert!(
+                        !p.ends_with("CrashDumps"),
+                        "CrashDumps must be skipped when LOCALAPPDATA is {local_app:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn valid_localappdata_includes_absolute_shader_and_crashdump_targets() {
+        let targets = build_disk_targets_with_env(
+            Some(r"C:\Users\Test\AppData\Local"),
+            PathBuf::from(r"C:\Users\Test\AppData\Local\Temp"),
+            Some(r"C:\Windows"),
+        );
+        let shader = targets
+            .iter()
+            .find(|t| t.id == "gpu_shader_cache")
+            .expect("gpu_shader_cache should be present");
+        assert!(!shader.paths.is_empty());
+        assert!(shader.paths.iter().all(|p| p.is_absolute()));
+
+        let win_temp = targets
+            .iter()
+            .find(|t| t.id == "windows_temp")
+            .expect("windows_temp should be present");
+        assert!(win_temp
+            .paths
+            .contains(&PathBuf::from(r"C:\Users\Test\AppData\Local\CrashDumps")));
     }
 }
