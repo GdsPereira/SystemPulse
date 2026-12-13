@@ -87,8 +87,23 @@ try {
         };
     }
 
-    let raw = decode_windows_output(&out.stdout).trim().to_string();
-    if raw.is_empty() || raw == "null" {
+    let raw = decode_windows_output(&out.stdout);
+    parse_wua_search_output(&raw, local_devices)
+}
+
+fn truncate_diagnostic(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn parse_wua_search_output(raw: &str, local_devices: &[PnpDeviceInfo]) -> WuaSearchOutcome {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "null" {
         return WuaSearchOutcome::Ok {
             updates: Vec::new(),
         };
@@ -108,12 +123,37 @@ try {
         max_download_size: Option<u64>,
     }
 
-    let parsed: Vec<RawWua> = if raw.starts_with('[') {
-        serde_json::from_str(&raw).unwrap_or_default()
-    } else if raw.starts_with('{') {
-        serde_json::from_str::<RawWua>(&raw).into_iter().collect()
+    let parsed: Vec<RawWua> = if trimmed.starts_with('[') {
+        match serde_json::from_str::<Vec<RawWua>>(trimmed) {
+            Ok(v) => v,
+            Err(e) => {
+                return WuaSearchOutcome::Unavailable {
+                    reason: format!(
+                        "Falha ao interpretar JSON de ofertas do Windows Update: {e} (trecho: {})",
+                        truncate_diagnostic(trimmed, 160)
+                    ),
+                };
+            }
+        }
+    } else if trimmed.starts_with('{') {
+        match serde_json::from_str::<RawWua>(trimmed) {
+            Ok(v) => vec![v],
+            Err(e) => {
+                return WuaSearchOutcome::Unavailable {
+                    reason: format!(
+                        "Falha ao interpretar JSON de oferta do Windows Update: {e} (trecho: {})",
+                        truncate_diagnostic(trimmed, 160)
+                    ),
+                };
+            }
+        }
     } else {
-        Vec::new()
+        return WuaSearchOutcome::Unavailable {
+            reason: format!(
+                "Resposta inesperada (não-JSON) do Windows Update: {}",
+                truncate_diagnostic(trimmed, 160)
+            ),
+        };
     };
 
     let updates = parsed
@@ -168,4 +208,74 @@ try {
         .collect();
 
     WuaSearchOutcome::Ok { updates }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_wua_empty_and_null_return_ok_empty() {
+        assert!(matches!(
+            parse_wua_search_output("", &[]),
+            WuaSearchOutcome::Ok { updates } if updates.is_empty()
+        ));
+        assert!(matches!(
+            parse_wua_search_output("  null \r\n", &[]),
+            WuaSearchOutcome::Ok { updates } if updates.is_empty()
+        ));
+    }
+
+    #[test]
+    fn parse_wua_valid_single_and_array() {
+        let single = r#"{"UpdateId":"11111111-2222-3333-4444-555555555555","Title":"GPU Driver","DriverHardwareID":"PCI\\VEN_10DE&DEV_2684","MaxDownloadSize":1024}"#;
+        match parse_wua_search_output(single, &[]) {
+            WuaSearchOutcome::Ok { updates } => {
+                assert_eq!(updates.len(), 1);
+                assert_eq!(updates[0].title, "GPU Driver");
+                assert_eq!(updates[0].max_download_bytes, 1024);
+            }
+            WuaSearchOutcome::Unavailable { reason } => panic!("unexpected error: {reason}"),
+        }
+
+        let arr = format!("[{single}]");
+        match parse_wua_search_output(&arr, &[]) {
+            WuaSearchOutcome::Ok { updates } => assert_eq!(updates.len(), 1),
+            WuaSearchOutcome::Unavailable { reason } => panic!("unexpected error: {reason}"),
+        }
+    }
+
+    #[test]
+    fn parse_wua_malformed_json_array_returns_unavailable() {
+        let outcome = parse_wua_search_output(r#"[{"UpdateId": "abc""#, &[]);
+        match outcome {
+            WuaSearchOutcome::Unavailable { reason } => {
+                assert!(reason.contains("JSON"), "expected JSON diagnostic, got: {reason}");
+            }
+            WuaSearchOutcome::Ok { .. } => panic!("malformed JSON array must not return Ok"),
+        }
+    }
+
+    #[test]
+    fn parse_wua_malformed_json_object_returns_unavailable() {
+        let outcome = parse_wua_search_output(r#"{"UpdateId": 123, "MaxDownloadSize": "NaN"}"#, &[]);
+        match outcome {
+            WuaSearchOutcome::Unavailable { reason } => {
+                assert!(reason.contains("JSON"), "expected JSON diagnostic, got: {reason}");
+            }
+            WuaSearchOutcome::Ok { .. } => panic!("malformed JSON object must not return Ok"),
+        }
+    }
+
+    #[test]
+    fn parse_wua_non_json_stdout_returns_unavailable() {
+        let outcome = parse_wua_search_output("WARNING: Windows Update service busy", &[]);
+        match outcome {
+            WuaSearchOutcome::Unavailable { reason } => {
+                assert!(reason.contains("não-JSON"));
+                assert!(reason.contains("WARNING"));
+            }
+            WuaSearchOutcome::Ok { .. } => panic!("non-JSON stdout must not return Ok"),
+        }
+    }
 }

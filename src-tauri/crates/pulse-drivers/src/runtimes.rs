@@ -1,6 +1,7 @@
 use pulse_common::{decode_windows_output, hidden_command, to_wide_null};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::cmp::Ordering;
+use std::path::PathBuf;
 use windows::core::PCWSTR;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
@@ -101,6 +102,71 @@ fn read_sz(subkey: &str, val_name: &str) -> Option<String> {
     }
 }
 
+fn system_root_dir() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+}
+
+fn program_files_dir() -> PathBuf {
+    std::env::var_os("ProgramFiles")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
+}
+
+fn program_files_x86_dir() -> PathBuf {
+    std::env::var_os("ProgramFiles(x86)")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)"))
+}
+
+fn parse_semver_parts(version: &str) -> (Vec<u64>, Option<&str>) {
+    let trimmed = version.trim().trim_start_matches(['v', 'V']);
+    let without_build = trimmed.split('+').next().unwrap_or(trimmed);
+    let mut parts = without_build.splitn(2, '-');
+    let core = parts.next().unwrap_or("");
+    let prerelease = parts.next().filter(|s| !s.is_empty());
+    let nums = core
+        .split('.')
+        .map(|seg| seg.parse::<u64>().unwrap_or(0))
+        .collect();
+    (nums, prerelease)
+}
+
+pub fn compare_semver(a: &str, b: &str) -> Ordering {
+    let (a_nums, a_pre) = parse_semver_parts(a);
+    let (b_nums, b_pre) = parse_semver_parts(b);
+    let len = a_nums.len().max(b_nums.len());
+    for i in 0..len {
+        let av = a_nums.get(i).copied().unwrap_or(0);
+        let bv = b_nums.get(i).copied().unwrap_or(0);
+        match av.cmp(&bv) {
+            Ordering::Equal => continue,
+            non_eq => return non_eq,
+        }
+    }
+    match (a_pre, b_pre) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(ap), Some(bp)) => ap.cmp(bp),
+    }
+}
+
+fn pick_highest_semver<I, S>(versions: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    versions
+        .into_iter()
+        .map(Into::into)
+        .max_by(|a, b| compare_semver(a, b))
+}
+
 pub fn scan_game_runtimes() -> Vec<RuntimeItem> {
     let mut items = Vec::new();
 
@@ -141,8 +207,8 @@ pub fn scan_game_runtimes() -> Vec<RuntimeItem> {
     });
 
     // 3. DirectX End-User Runtime (Jun 2010 legacy d3dx9_43 + xinput1_3)
-    let dx9 = Path::new(r"C:\Windows\System32\d3dx9_43.dll").exists()
-        && Path::new(r"C:\Windows\System32\xinput1_3.dll").exists();
+    let sys32_dir = system_root_dir().join("System32");
+    let dx9 = sys32_dir.join("d3dx9_43.dll").exists() && sys32_dir.join("xinput1_3.dll").exists();
     items.push(RuntimeItem {
         id: "directx_enduser".into(),
         name: "DirectX End-User Runtime (DX9/XInput)".into(),
@@ -153,15 +219,18 @@ pub fn scan_game_runtimes() -> Vec<RuntimeItem> {
     });
 
     // 4. .NET Desktop Runtime 8 LTS
-    let dotnet8_dir = Path::new(r"C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App");
-    let dotnet8_ver = std::fs::read_dir(dotnet8_dir)
-        .ok()
-        .and_then(|rd| {
-            rd.flatten()
-                .filter_map(|e| e.file_name().into_string().ok())
-                .filter(|n| n.starts_with("8."))
-                .max()
-        });
+    let dotnet_dirs = [
+        program_files_dir().join(r"dotnet\shared\Microsoft.WindowsDesktop.App"),
+        program_files_x86_dir().join(r"dotnet\shared\Microsoft.WindowsDesktop.App"),
+    ];
+    let dotnet8_ver = pick_highest_semver(
+        dotnet_dirs
+            .iter()
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flat_map(|rd| rd.flatten())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.starts_with("8.")),
+    );
     items.push(RuntimeItem {
         id: "dotnet_desktop_8".into(),
         name: ".NET Desktop Runtime 8 (LTS)".into(),
@@ -227,5 +296,26 @@ pub fn install_runtime_via_winget(winget_id: &str) -> Result<String, String> {
             stdout.trim(),
             stderr.trim()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_comparison_handles_multi_digit_segments() {
+        assert_eq!(compare_semver("8.0.10", "8.0.9"), Ordering::Greater);
+        assert_eq!(compare_semver("8.0.9", "8.0.10"), Ordering::Less);
+        assert_eq!(compare_semver("10.0.1", "9.0.12"), Ordering::Greater);
+        assert_eq!(compare_semver("9.0.12", "10.0.1"), Ordering::Less);
+        assert_eq!(compare_semver("8.0", "8.0.0"), Ordering::Equal);
+        assert_eq!(compare_semver("8.0.10", "8.0.10-rc.1"), Ordering::Greater);
+    }
+
+    #[test]
+    fn pick_highest_semver_selects_numeric_max() {
+        let versions = ["8.0.2", "8.0.9", "8.0.10", "8.0.1", "8.0.10-preview.1"];
+        assert_eq!(pick_highest_semver(versions).as_deref(), Some("8.0.10"));
     }
 }

@@ -97,6 +97,7 @@ $res = $searcher.Search("IsInstalled=0 and Type='Driver'")
 $toInstall = New-Object -ComObject Microsoft.Update.UpdateColl
 foreach ($u in $res.Updates) {{
   if ($targetIds -contains $u.Identity.UpdateID) {{
+    if (-not $u.EulaAccepted) {{ $u.AcceptEula() }}
     [void]$toInstall.Add($u)
   }}
 }}
@@ -107,14 +108,42 @@ if ($toInstall.Count -eq 0) {{
 $downloader = $session.CreateUpdateDownloader()
 $downloader.Updates = $toInstall
 $dlRes = $downloader.Download()
+$dlCode = [int]$dlRes.ResultCode
+if ($dlCode -ne 2 -and $dlCode -ne 3) {{
+  $obj = [PSCustomObject]@{{
+    installed = 0
+    dlResultCode = $dlCode
+    resultCode = $null
+    reboot = $false
+    msg = "Falha no download do Windows Update (DownloadResultCode=$dlCode, HResult=$($dlRes.HResult))."
+  }}
+  $obj | ConvertTo-Json -Compress
+  exit 0
+}}
 $installer = $session.CreateUpdateInstaller()
 $installer.Updates = $toInstall
 $instRes = $installer.Install()
+$instCode = [int]$instRes.ResultCode
+$succeededCount = 0
+try {{
+  for ($i = 0; $i -lt $toInstall.Count; $i++) {{
+    $uRes = $instRes.GetUpdateResult($i)
+    $uCode = [int]$uRes.ResultCode
+    if ($uCode -eq 2 -or $uCode -eq 3) {{
+      $succeededCount++
+    }}
+  }}
+}} catch {{
+  if ($instCode -eq 2) {{
+    $succeededCount = $toInstall.Count
+  }}
+}}
 $obj = [PSCustomObject]@{{
-  installed = $toInstall.Count
-  resultCode = [int]$instRes.ResultCode
+  installed = $succeededCount
+  dlResultCode = $dlCode
+  resultCode = $instCode
   reboot = [bool]$instRes.RebootRequired
-  msg = "Instalação concluída (ResultCode=$($instRes.ResultCode))."
+  msg = "Instalação concluída (DownloadResultCode=$dlCode, InstallResultCode=$instCode, Instalados=$succeededCount/$($toInstall.Count))."
 }}
 $obj | ConvertTo-Json -Compress
 "#
@@ -133,19 +162,9 @@ $obj | ConvertTo-Json -Compress
     }
 
     let raw = decode_windows_output(&out.stdout).trim().to_string();
-    #[derive(Deserialize)]
-    struct RawInst {
-        installed: Option<usize>,
-        reboot: Option<bool>,
-        msg: Option<String>,
-    }
-    let parsed: RawInst = serde_json::from_str(&raw).unwrap_or(RawInst {
-        installed: Some(0),
-        reboot: Some(false),
-        msg: Some(raw),
-    });
+    let parsed = parse_wua_install_response(&raw)?;
 
-    if let Some(m) = parsed.msg {
+    if let Some(m) = parsed.message {
         messages.push(m);
     }
 
@@ -153,10 +172,101 @@ $obj | ConvertTo-Json -Compress
         restore_point_created: rp.created,
         restore_point_message: rp.message,
         backups_exported,
-        installed_count: parsed.installed.unwrap_or(0),
-        reboot_required: parsed.reboot.unwrap_or(false),
+        installed_count: parsed.installed_count,
+        reboot_required: parsed.reboot_required,
         messages,
     })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ParsedWuaInstall {
+    installed_count: usize,
+    reboot_required: bool,
+    message: Option<String>,
+}
+
+fn wua_operation_result_label(code: i32) -> &'static str {
+    match code {
+        0 => "NotStarted",
+        1 => "InProgress",
+        2 => "Succeeded",
+        3 => "SucceededWithErrors",
+        4 => "Failed",
+        5 => "Aborted",
+        _ => "Unknown",
+    }
+}
+
+fn parse_wua_install_response(raw: &str) -> Result<ParsedWuaInstall, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RawInst {
+        installed: Option<usize>,
+        dl_result_code: Option<i32>,
+        result_code: Option<i32>,
+        reboot: Option<bool>,
+        msg: Option<String>,
+    }
+
+    let trimmed = raw.trim();
+    let parsed: RawInst = serde_json::from_str(trimmed).map_err(|e| {
+        format!("Falha ao interpretar resposta JSON do instalador WUA: {e} (saída: {trimmed})")
+    })?;
+
+    let installed_count = parsed.installed.unwrap_or(0);
+    let reboot_required = parsed.reboot.unwrap_or(false);
+    let detail = parsed.msg.clone().unwrap_or_default();
+
+    if let Some(dl_code) = parsed.dl_result_code {
+        if dl_code != 2 && dl_code != 3 {
+            let label = wua_operation_result_label(dl_code);
+            return Err(format!(
+                "Download do Windows Update falhou (ResultCode={dl_code} {label}): {detail}"
+            ));
+        }
+    }
+
+    match parsed.result_code {
+        None if parsed.dl_result_code.is_none() => Ok(ParsedWuaInstall {
+            installed_count,
+            reboot_required,
+            message: parsed.msg,
+        }),
+        None => Err(format!(
+            "Instalador WUA não retornou ResultCode após o download: {detail}"
+        )),
+        Some(2) => Ok(ParsedWuaInstall {
+            installed_count,
+            reboot_required,
+            message: parsed.msg,
+        }),
+        Some(3) => {
+            if installed_count > 0 {
+                let msg = if detail.is_empty() {
+                    format!(
+                        "Instalação concluída com erros parciais (ResultCode=3 SucceededWithErrors, instalados={installed_count})."
+                    )
+                } else {
+                    detail
+                };
+                Ok(ParsedWuaInstall {
+                    installed_count,
+                    reboot_required,
+                    message: Some(msg),
+                })
+            } else {
+                Err(format!(
+                    "Instalação do Windows Update concluiu com erros e nenhum driver foi instalado (ResultCode=3 SucceededWithErrors): {detail}"
+                ))
+            }
+        }
+        Some(code) => {
+            let label = wua_operation_result_label(code);
+            Err(format!(
+                "Instalação do Windows Update falhou (ResultCode={code} {label}, instalados={installed_count}): {detail}"
+            ))
+        }
+    }
 }
 
 fn is_windows_update_id(value: &str) -> bool {
@@ -166,4 +276,70 @@ fn is_windows_update_id(value: &str) -> bool {
         && bytes.iter().enumerate().all(|(i, b)| {
             [8, 13, 18, 23].contains(&i) || b.is_ascii_hexdigit()
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_wua_install_succeeded_code_2() {
+        let raw = r#"{"installed":2,"dlResultCode":2,"resultCode":2,"reboot":true,"msg":"OK"}"#;
+        let res = parse_wua_install_response(raw).expect("code 2 should succeed");
+        assert_eq!(res.installed_count, 2);
+        assert!(res.reboot_required);
+        assert_eq!(res.message.as_deref(), Some("OK"));
+    }
+
+    #[test]
+    fn parse_wua_install_succeeded_with_errors_partial_and_zero() {
+        let partial = r#"{"installed":1,"dlResultCode":2,"resultCode":3,"reboot":false,"msg":"1/2 instalados"}"#;
+        let res = parse_wua_install_response(partial).expect("partial install with code 3 should report actual count");
+        assert_eq!(res.installed_count, 1);
+
+        let none_installed = r#"{"installed":0,"dlResultCode":2,"resultCode":3,"reboot":false,"msg":"0/2 instalados"}"#;
+        let err = parse_wua_install_response(none_installed).expect_err("0 installed on code 3 must fail");
+        assert!(err.contains("ResultCode=3"));
+    }
+
+    #[test]
+    fn parse_wua_install_download_failed_or_aborted() {
+        let dl_failed = r#"{"installed":0,"dlResultCode":4,"resultCode":null,"reboot":false,"msg":"Download failed"}"#;
+        let err = parse_wua_install_response(dl_failed).expect_err("dlResultCode 4 must fail");
+        assert!(err.contains("ResultCode=4"));
+        assert!(err.contains("Failed"));
+
+        let dl_aborted = r#"{"installed":0,"dlResultCode":5,"resultCode":null,"reboot":false,"msg":"Download aborted"}"#;
+        let err = parse_wua_install_response(dl_aborted).expect_err("dlResultCode 5 must fail");
+        assert!(err.contains("ResultCode=5"));
+        assert!(err.contains("Aborted"));
+    }
+
+    #[test]
+    fn parse_wua_install_failed_or_aborted() {
+        let failed = r#"{"installed":0,"dlResultCode":2,"resultCode":4,"reboot":false,"msg":"Install failed"}"#;
+        let err = parse_wua_install_response(failed).expect_err("resultCode 4 must fail");
+        assert!(err.contains("ResultCode=4"));
+        assert!(err.contains("Failed"));
+
+        let aborted = r#"{"installed":0,"dlResultCode":2,"resultCode":5,"reboot":false,"msg":"Install aborted"}"#;
+        let err = parse_wua_install_response(aborted).expect_err("resultCode 5 must fail");
+        assert!(err.contains("ResultCode=5"));
+        assert!(err.contains("Aborted"));
+    }
+
+    #[test]
+    fn parse_wua_install_no_pending_updates() {
+        let raw = r#"{"installed":0,"reboot":false,"msg":"Nenhuma atualização pendente encontrada."}"#;
+        let res = parse_wua_install_response(raw).expect("0 pending updates should succeed");
+        assert_eq!(res.installed_count, 0);
+        assert!(!res.reboot_required);
+    }
+
+    #[test]
+    fn parse_wua_install_malformed_json_returns_err() {
+        let err = parse_wua_install_response("not valid json {")
+            .expect_err("malformed JSON must return Err");
+        assert!(err.contains("JSON"));
+    }
 }
