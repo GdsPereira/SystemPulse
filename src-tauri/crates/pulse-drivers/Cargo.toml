@@ -9,4 +9,8 @@ pulse-safety = { path = "../pulse-safety" }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
 windows.workspace = true
