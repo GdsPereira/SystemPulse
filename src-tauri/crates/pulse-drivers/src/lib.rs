@@ -1,7 +1,9 @@
 pub mod gpu_vendors;
+pub mod hwid_matcher;
 pub mod installer;
 pub mod pnp_inventory;
 pub mod runtimes;
+pub mod system_identity;
 pub mod wua_search;
 
 use gpu_vendors::{detect_gpu_drivers, GpuDriverSummary};
