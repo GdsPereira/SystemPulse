@@ -1,6 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Sidebar } from "./components/Sidebar";
+import { useToast } from "./components/ToastProvider";
 import { api } from "./lib/tauri";
 import { PERFORMANCE_SAMPLE_INTERVAL_MS, recordPerformanceSample } from "./lib/performanceHistory";
 import { CareDashboard } from "./pages/CareDashboard";
@@ -15,6 +17,10 @@ import { UpdatesPage } from "./pages/UpdatesPage";
 import { ToolboxPage } from "./pages/ToolboxPage";
 import { TunerPage } from "./pages/TunerPage";
 import type { DashboardSnapshot, NavPage, OneClickScanReport } from "./types";
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 const PAGE_META: Record<NavPage, { title: string; description: string; section: string }> = {
   care: { title: "Visão geral", description: "Acompanhe a saúde do sistema e escolha o próximo cuidado.", section: "Início" },
@@ -31,35 +37,78 @@ const PAGE_META: Record<NavPage, { title: string; description: string; section: 
 };
 
 export default function App() {
+  const toast = useToast();
   const [page, setPage] = useState<NavPage>("care");
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [careReport, setCareReport] = useState<OneClickScanReport | null>(null);
   const [scanningCare, setScanningCare] = useState(false);
   const [careProgress, setCareProgress] = useState("");
   const lastPerformanceSampleAt = useRef(0);
+  const isFetchingRef = useRef(false);
+  const daemonDisconnectedRef = useRef(false);
 
   const refreshDaemon = useCallback(async () => {
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
     try {
       const snap = await api.getDashboardSnapshot();
       setSnapshot(snap);
-    } catch {
-      // ignore transient error
+      if (daemonDisconnectedRef.current) {
+        daemonDisconnectedRef.current = false;
+      }
+    } catch (err) {
+      if (!daemonDisconnectedRef.current) {
+        daemonDisconnectedRef.current = true;
+        toast.error(`Falha ao atualizar telemetria do sistema: ${errorMessage(err)}`);
+      }
+    } finally {
+      isFetchingRef.current = false;
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
-    void refreshDaemon();
-    const timer = setInterval(() => {
+    if (!document.hidden) {
       void refreshDaemon();
+    }
+
+    const timer = setInterval(() => {
+      if (!document.hidden) {
+        void refreshDaemon();
+      }
     }, 3000);
 
-    const unlisten = listen<{ step: string; pct: number }>("care://progress", (ev) => {
-      setCareProgress(`${ev.payload.step} (${ev.payload.pct}%)`);
-    });
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        void refreshDaemon();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    let cancelled = false;
+    let unlistenFn: (() => void) | null = null;
+    listen<{ step: string; pct: number }>("care://progress", (ev) => {
+      if (!cancelled) {
+        setCareProgress(`${ev.payload.step} (${ev.payload.pct}%)`);
+      }
+    })
+      .then((u) => {
+        if (cancelled) {
+          u();
+        } else {
+          unlistenFn = u;
+        }
+      })
+      .catch((err) => {
+        console.error("[App] Failed to listen to care://progress", err);
+      });
 
     return () => {
+      cancelled = true;
       clearInterval(timer);
-      void unlisten.then((u) => u());
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (unlistenFn) {
+        unlistenFn();
+      }
     };
   }, [refreshDaemon]);
 
@@ -77,6 +126,8 @@ export default function App() {
     try {
       const rep = await api.runOneClickScan();
       setCareReport(rep);
+    } catch (err) {
+      toast.error(`Falha na varredura do sistema: ${errorMessage(err)}`);
     } finally {
       setScanningCare(false);
     }
@@ -85,11 +136,19 @@ export default function App() {
   const handleApplyFix = async (
     cleanIds: string[],
     enableSafeTweaks: boolean,
-    createRp: boolean
+    createRp: boolean,
   ) => {
     const res = await api.applyOneClickCare(cleanIds, enableSafeTweaks, createRp);
     setCareReport(res.new_scan);
     return res;
+  };
+
+  const handleElevate = async () => {
+    try {
+      await api.elevateToAdmin(page);
+    } catch (err) {
+      toast.error(`Não foi possível elevar para Administrador: ${errorMessage(err)}`);
+    }
   };
 
   const isElevated = snapshot?.is_elevated ?? false;
@@ -101,7 +160,7 @@ export default function App() {
         activePage={page}
         onSelect={setPage}
         isElevated={isElevated}
-        onElevate={() => void api.elevateToAdmin(page)}
+        onElevate={() => void handleElevate()}
         turboProfile={snapshot?.turbo_profile ?? "gaming"}
         gameActive={snapshot?.mode === "gaming"}
       />
@@ -141,31 +200,33 @@ export default function App() {
         </header>
 
         <main className="content-scroll">
-          {page === "care" && (
-            <CareDashboard
-              scanReport={careReport}
-              scanning={scanningCare}
-              progressText={careProgress}
-              onScan={handleOneClickScan}
-              onApplyFix={handleApplyFix}
-              onNavigate={setPage}
-              isElevated={isElevated}
-            />
-          )}
-          {page === "drivers" && <DriversPage isElevated={isElevated} />}
-          {page === "cleaner" && <CleanerPage isElevated={isElevated} />}
-          {page === "tuner" && <TunerPage isElevated={isElevated} />}
-          {page === "gameboost" && (
-            <GamePulsePage snapshot={snapshot} onRefresh={refreshDaemon} />
-          )}
-          {page === "toolbox" && <ToolboxPage isElevated={isElevated} />}
-          {page === "security" && <SecurityPage />}
-          {page === "software" && <SoftwarePage />}
-          {page === "diagnostics" && <DiagnosticsPage />}
-          {page === "updates" && <UpdatesPage />}
-          {page === "rescue" && (
-            <RescueCenterPage isElevated={isElevated} onAfterRollback={refreshDaemon} />
-          )}
+          <ErrorBoundary sectionName={pageMeta.title} key={page}>
+            {page === "care" && (
+              <CareDashboard
+                scanReport={careReport}
+                scanning={scanningCare}
+                progressText={careProgress}
+                onScan={() => void handleOneClickScan()}
+                onApplyFix={handleApplyFix}
+                onNavigate={setPage}
+                isElevated={isElevated}
+              />
+            )}
+            {page === "drivers" && <DriversPage isElevated={isElevated} />}
+            {page === "cleaner" && <CleanerPage isElevated={isElevated} />}
+            {page === "tuner" && <TunerPage isElevated={isElevated} />}
+            {page === "gameboost" && (
+              <GamePulsePage snapshot={snapshot} onRefresh={refreshDaemon} />
+            )}
+            {page === "toolbox" && <ToolboxPage isElevated={isElevated} />}
+            {page === "security" && <SecurityPage />}
+            {page === "software" && <SoftwarePage />}
+            {page === "diagnostics" && <DiagnosticsPage />}
+            {page === "updates" && <UpdatesPage isElevated={isElevated} />}
+            {page === "rescue" && (
+              <RescueCenterPage isElevated={isElevated} onAfterRollback={refreshDaemon} />
+            )}
+          </ErrorBoundary>
         </main>
       </div>
     </div>

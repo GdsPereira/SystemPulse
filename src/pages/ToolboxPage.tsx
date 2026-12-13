@@ -1,11 +1,17 @@
 import { listen } from "@tauri-apps/api/event";
 import { FolderOpen, HardDrive, Search, Terminal, Trash2, Wrench, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useConfirm } from "../components/ConfirmDialog";
+import { useToast } from "../components/ToastProvider";
 import { api, formatBytes } from "../lib/tauri";
 import type { DiskAnalysisReport, RepairToolId } from "../types";
 
 interface ToolboxPageProps {
   isElevated: boolean;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 const REPAIR_TOOLS: {
@@ -59,6 +65,8 @@ const REPAIR_TOOLS: {
 ];
 
 export function ToolboxPage({ isElevated }: ToolboxPageProps) {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [logs, setLogs] = useState<string[]>([]);
   const [runningRepair, setRunningRepair] = useState(false);
   const [repairSummary, setRepairSummary] = useState<string | null>(null);
@@ -69,13 +77,32 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
   const [scanningDisk, setScanningDisk] = useState(false);
   const [diskReport, setDiskReport] = useState<DiskAnalysisReport | null>(null);
   const [diskMsg, setDiskMsg] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   useEffect(() => {
-    const unlistenPromise = listen<string>("toolbox://log", (ev) => {
-      setLogs((prev) => [...prev.slice(-300), ev.payload]);
-    });
+    let cancelled = false;
+    let unlistenFn: (() => void) | null = null;
+    listen<string>("toolbox://log", (ev) => {
+      if (!cancelled) {
+        setLogs((prev) => [...prev.slice(-300), ev.payload]);
+      }
+    })
+      .then((u) => {
+        if (cancelled) {
+          u();
+        } else {
+          unlistenFn = u;
+        }
+      })
+      .catch((err) => {
+        console.error("[ToolboxPage] Failed to listen to toolbox://log", err);
+      });
+
     return () => {
-      void unlistenPromise.then((u) => u());
+      cancelled = true;
+      if (unlistenFn) {
+        unlistenFn();
+      }
     };
   }, []);
 
@@ -86,48 +113,107 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
   }, [logs]);
 
   const handleRepair = async (tool: RepairToolId) => {
+    if (runningRepair || busyKey !== null) return;
     const selectedTool = REPAIR_TOOLS.find((item) => item.id === tool);
-    if (!window.confirm(`Executar ${selectedTool?.title ?? tool}?\n\n${selectedTool?.desc ?? ""}\n\nEsta ferramenta pode alterar o Windows ou exigir reinicialização.`)) return;
+    const accepted = await confirm({
+      title: `Executar ${selectedTool?.title ?? tool}`,
+      description: `${selectedTool?.desc ?? ""} Esta ferramenta pode alterar o Windows ou exigir reinicialização.`,
+      confirmLabel: "Executar",
+      cancelLabel: "Cancelar",
+    });
+    if (!accepted) return;
+
     setRunningRepair(true);
+    setBusyKey(`repair:${tool}`);
     setRepairSummary(null);
     setLogs([]);
     try {
       const res = await api.runRepairTool(tool);
       setRepairSummary(res.summary);
+      toast.success(res.summary);
     } catch (e) {
-      setLogs((prev) => [...prev, `ERRO: ${String(e)}`]);
+      const msg = errorMessage(e);
+      setLogs((prev) => [...prev, `ERRO: ${msg}`]);
+      toast.error(`Falha ao executar ${selectedTool?.title ?? tool}: ${msg}`);
     } finally {
       setRunningRepair(false);
+      setBusyKey(null);
     }
   };
 
   const handleScanDisk = async () => {
+    if (scanningDisk) return;
     setScanningDisk(true);
     setDiskMsg(null);
     try {
       const res = await api.scanLargeFiles(rootPath.trim() || null, minMb);
       setDiskReport(res);
     } catch (e) {
-      setDiskMsg(String(e));
+      const msg = errorMessage(e);
+      setDiskMsg(msg);
+      toast.error(`Falha ao analisar disco: ${msg}`);
     } finally {
       setScanningDisk(false);
     }
   };
 
+  const handleCancelScan = async () => {
+    try {
+      await api.cancelLargeFileScan();
+    } catch (e) {
+      const msg = errorMessage(e);
+      setDiskMsg(msg);
+      toast.error(`Falha ao cancelar análise: ${msg}`);
+    }
+  };
+
+  const handleReveal = async (path: string) => {
+    const key = `reveal:${path}`;
+    if (busyKey !== null) return;
+    setBusyKey(key);
+    try {
+      await api.revealInExplorer(path);
+    } catch (e) {
+      const msg = errorMessage(e);
+      setDiskMsg(msg);
+      toast.error(`Falha ao abrir no Explorer: ${msg}`);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleTrash = async (path: string) => {
+    const key = `trash:${path}`;
+    if (busyKey !== null) return;
+    const accepted = await confirm({
+      title: "Mover arquivo para a Lixeira",
+      description: `Mover "${path}" para a Lixeira do Windows?`,
+      confirmLabel: "Mover para Lixeira",
+      cancelLabel: "Cancelar",
+      variant: "destructive",
+    });
+    if (!accepted) return;
+
+    setBusyKey(key);
     try {
       await api.trashFile(path);
-      setDiskMsg(`Arquivo movido com segurança para a Lixeira: ${path}`);
+      const text = `Arquivo movido com segurança para a Lixeira: ${path}`;
+      setDiskMsg(text);
+      toast.success(text);
       setDiskReport((prev) =>
         prev
           ? {
               ...prev,
               top_files: prev.top_files.filter((f) => f.path !== path),
             }
-          : null
+          : null,
       );
     } catch (e) {
-      setDiskMsg(String(e));
+      const msg = errorMessage(e);
+      setDiskMsg(msg);
+      toast.error(`Falha ao mover arquivo para a Lixeira: ${msg}`);
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -150,6 +236,7 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
         <div className="grid-3">
           {REPAIR_TOOLS.map((t) => {
             const locked = t.admin && !isElevated;
+            const isThisRunning = busyKey === `repair:${t.id}`;
             return (
               <div
                 key={t.id}
@@ -171,11 +258,12 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
                   </div>
                 </div>
                 <button
+                  type="button"
                   className="btn btn-cyan"
-                  disabled={runningRepair || locked}
-                  onClick={() => handleRepair(t.id)}
+                  disabled={runningRepair || locked || busyKey !== null}
+                  onClick={() => void handleRepair(t.id)}
                 >
-                  {locked ? "Requer Admin" : runningRepair ? "Aguarde..." : "Executar"}
+                  {locked ? "Requer Admin" : isThisRunning ? "Executando..." : runningRepair ? "Aguarde..." : "Executar"}
                 </button>
               </div>
             );
@@ -200,6 +288,7 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <input
               className="input"
+              aria-label="Pasta raiz para análise de arquivos grandes"
               style={{ width: 250 }}
               placeholder="Pasta raiz (vazio = Perfil do Usuário)"
               value={rootPath}
@@ -207,6 +296,7 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
             />
             <input
               className="input"
+              aria-label="Tamanho mínimo em megabytes"
               type="number"
               style={{ width: 90 }}
               value={minMb}
@@ -216,11 +306,11 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
             />
             <span className="card-sub">MB+</span>
             {scanningDisk ? (
-              <button className="btn btn-danger" onClick={() => void api.cancelLargeFileScan()}>
+              <button type="button" className="btn btn-danger" onClick={() => void handleCancelScan()}>
                 <XCircle size={14} /> Cancelar
               </button>
             ) : (
-              <button className="btn btn-primary" onClick={handleScanDisk}>
+              <button type="button" className="btn btn-primary" onClick={() => void handleScanDisk()}>
                 <Search size={14} /> Analisar Espaço
               </button>
             )}
@@ -254,20 +344,25 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
                       <td>
                         <div style={{ display: "flex", gap: 6 }}>
                           <button
+                            type="button"
                             className="btn"
                             style={{ padding: "4px 8px" }}
-                            onClick={() => void api.revealInExplorer(f.path)}
+                            disabled={busyKey !== null}
+                            onClick={() => void handleReveal(f.path)}
                             title="Abrir no Explorer"
+                            aria-label={`Abrir ${f.name} no Explorer`}
                           >
                             <FolderOpen size={13} />
                           </button>
                           <button
+                            type="button"
                             className="btn btn-danger"
                             style={{ padding: "4px 8px" }}
-                            onClick={() => handleTrash(f.path)}
+                            disabled={busyKey !== null}
+                            onClick={() => void handleTrash(f.path)}
                             title="Enviar para a Lixeira"
                           >
-                            <Trash2 size={13} /> Lixeira
+                            <Trash2 size={13} /> {busyKey === `trash:${f.path}` ? "Movendo..." : "Lixeira"}
                           </button>
                         </div>
                       </td>

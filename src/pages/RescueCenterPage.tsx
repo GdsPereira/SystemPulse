@@ -1,5 +1,7 @@
 import { ArchiveRestore, LifeBuoy, PlusCircle, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useConfirm } from "../components/ConfirmDialog";
+import { useToast } from "../components/ToastProvider";
 import { api, formatBytes } from "../lib/tauri";
 import type { ChangeRecord, RescueOverview } from "../types";
 
@@ -8,53 +10,184 @@ interface RescueCenterPageProps {
   onAfterRollback: () => Promise<void>;
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPageProps) {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [overview, setOverview] = useState<RescueOverview | null>(null);
   const [loading, setLoading] = useState(false);
-  const [creatingRp, setCreatingRp] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [history, setHistory] = useState<ChangeRecord[]>([]);
   const [monthlyMaintenance, setMonthlyMaintenance] = useState(false);
-  const [changingSchedule, setChangingSchedule] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      setOverview(await api.getRescueOverview());
-      setHistory(await api.getChangeHistory());
-      setMonthlyMaintenance(await api.getMonthlyMaintenance());
+      const [overviewRes, historyRes, maintenanceRes] = await Promise.allSettled([
+        api.getRescueOverview(),
+        api.getChangeHistory(),
+        api.getMonthlyMaintenance(),
+      ]);
+
+      const errors: string[] = [];
+
+      if (overviewRes.status === "fulfilled") {
+        setOverview(overviewRes.value);
+      } else {
+        errors.push(`Backups/resgate: ${errorMessage(overviewRes.reason)}`);
+      }
+
+      if (historyRes.status === "fulfilled") {
+        setHistory(historyRes.value);
+      } else {
+        errors.push(`Histórico: ${errorMessage(historyRes.reason)}`);
+      }
+
+      if (maintenanceRes.status === "fulfilled") {
+        setMonthlyMaintenance(maintenanceRes.value);
+      } else {
+        errors.push(`Manutenção mensal: ${errorMessage(maintenanceRes.reason)}`);
+      }
+
+      if (errors.length > 0) {
+        toast.error(`Falha parcial ao carregar Centro de Resgate — ${errors.join(" | ")}`);
+      }
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
   const handleCreateRp = async () => {
-    setCreatingRp(true);
+    if (!isElevated || busyKey !== null) return;
+    setBusyKey("create-rp");
     try {
       const res = await api.createRestorePoint("SystemPulse — Ponto Manual");
       setMsg(res.message);
+      toast.success(res.message);
       await load();
+    } catch (err) {
+      const errMsg = errorMessage(err);
+      setMsg(errMsg);
+      toast.error(`Falha ao criar Ponto de Restauração: ${errMsg}`);
     } finally {
-      setCreatingRp(false);
+      setBusyKey(null);
+    }
+  };
+
+  const handleFullRollback = async () => {
+    if (busyKey !== null) return;
+    const accepted = await confirm({
+      title: "Confirmar Rollback de Runtime",
+      description:
+        "Reverter todas as alterações de runtime ativas (GamePulse, plano de energia, QoS e DNS) para o estado original?",
+      confirmLabel: "Executar Rollback",
+      cancelLabel: "Cancelar",
+      variant: "destructive",
+    });
+    if (!accepted) return;
+
+    setBusyKey("rollback-runtime");
+    try {
+      await api.triggerFullRollback();
+      await onAfterRollback();
+      await load();
+      const text = "Rollback de runtime (GamePulse / Energia / QoS / DNS) executado.";
+      setMsg(text);
+      toast.success(text);
+    } catch (err) {
+      const errMsg = errorMessage(err);
+      setMsg(errMsg);
+      toast.error(`Falha no rollback de runtime: ${errMsg}`);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleMonthlyMaintenance = async () => {
+    if (busyKey !== null) return;
     const enable = !monthlyMaintenance;
-    const prompt = enable
-      ? "Agendar a limpeza mensal? Ela será executada no dia 1 às 03:00, somente com sua sessão aberta, e removerá temporários do usuário com mais de sete dias."
-      : "Remover a tarefa de manutenção mensal do Agendador do Windows?";
-    if (!window.confirm(prompt)) return;
-    setChangingSchedule(true);
+    const accepted = await confirm({
+      title: enable ? "Agendar manutenção mensal" : "Desativar manutenção mensal",
+      description: enable
+        ? "Ela será executada no dia 1 às 03:00, somente com sua sessão aberta, e removerá temporários do usuário com mais de sete dias."
+        : "Remover a tarefa de manutenção mensal do Agendador do Windows?",
+      confirmLabel: enable ? "Agendar" : "Desativar",
+      cancelLabel: "Cancelar",
+      variant: enable ? "default" : "destructive",
+    });
+    if (!accepted) return;
+
+    setBusyKey("monthly-maintenance");
     try {
-      setMsg(await api.setMonthlyMaintenance(enable));
+      const result = await api.setMonthlyMaintenance(enable);
+      setMsg(result);
       setMonthlyMaintenance(enable);
-    } catch (error) { setMsg(String(error)); }
-    finally { setChangingSchedule(false); }
+      toast.success(result);
+    } catch (error) {
+      const errMsg = errorMessage(error);
+      setMsg(errMsg);
+      toast.error(`Falha ao atualizar manutenção mensal: ${errMsg}`);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRestoreDriver = async (id: string, deviceName: string) => {
+    if (!isElevated || busyKey !== null) return;
+    const accepted = await confirm({
+      title: "Reinstalar backup de driver",
+      description: `Restaurar o backup exportado do driver "${deviceName}"? Esta operação altera o driver instalado no Windows.`,
+      confirmLabel: "Reinstalar",
+      cancelLabel: "Cancelar",
+      variant: "destructive",
+    });
+    if (!accepted) return;
+
+    setBusyKey(`driver:${id}`);
+    try {
+      const result = await api.restoreDriverBackup(id);
+      setMsg(result);
+      toast.success(result);
+    } catch (e) {
+      const errMsg = errorMessage(e);
+      setMsg(errMsg);
+      toast.error(`Falha ao restaurar driver: ${errMsg}`);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRestoreRegistry = async (id: string, label: string) => {
+    if (busyKey !== null) return;
+    const accepted = await confirm({
+      title: "Restaurar backup de registro (.reg)",
+      description: `Importar o backup "${label}" de volta para o Registro do Windows? Chaves existentes podem ser sobrescritas.`,
+      confirmLabel: "Restaurar .reg",
+      cancelLabel: "Cancelar",
+      variant: "destructive",
+    });
+    if (!accepted) return;
+
+    setBusyKey(`registry:${id}`);
+    try {
+      const result = await api.restoreRegistryBackup(id);
+      setMsg(result);
+      toast.success(result);
+    } catch (e) {
+      const errMsg = errorMessage(e);
+      setMsg(errMsg);
+      toast.error(`Falha ao restaurar registro: ${errMsg}`);
+    } finally {
+      setBusyKey(null);
+    }
   };
 
   return (
@@ -69,27 +202,25 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
           </p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          <button className="btn" onClick={load} disabled={loading}>
+          <button type="button" className="btn" onClick={() => void load()} disabled={loading}>
             <RefreshCw size={14} /> Atualizar
           </button>
           <button
+            type="button"
             className="btn btn-primary"
-            disabled={!isElevated || creatingRp}
-            onClick={handleCreateRp}
+            disabled={!isElevated || busyKey !== null}
+            onClick={() => void handleCreateRp()}
           >
             <PlusCircle size={14} />
-            {creatingRp ? "Criando..." : isElevated ? "Criar Ponto de Restauração" : "Ponto (Admin)"}
+            {busyKey === "create-rp" ? "Criando..." : isElevated ? "Criar Ponto de Restauração" : "Ponto (Admin)"}
           </button>
           <button
+            type="button"
             className="btn btn-amber"
-            onClick={async () => {
-              await api.triggerFullRollback();
-              await onAfterRollback();
-              await load();
-              setMsg("Rollback de runtime (GamePulse / Energia / QoS / DNS) executado.");
-            }}
+            disabled={busyKey !== null}
+            onClick={() => void handleFullRollback()}
           >
-            <RotateCcw size={14} /> Rollback Runtime
+            <RotateCcw size={14} /> {busyKey === "rollback-runtime" ? "Revertendo..." : "Rollback Runtime"}
           </button>
         </div>
       </div>
@@ -97,7 +228,7 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
       {msg && (
         <div className="toast-banner">
           <span>{msg}</span>
-          <button className="btn" style={{ padding: "3px 8px" }} onClick={() => setMsg(null)}>
+          <button type="button" className="btn" style={{ padding: "3px 8px" }} onClick={() => setMsg(null)}>
             OK
           </button>
         </div>
@@ -106,8 +237,17 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
       <section className="card">
         <h3 className="card-title">Manutenção mensal opcional</h3>
         <p className="card-sub">Executa só a limpeza de temporários desta conta com mais de sete dias. Não instala atualizações, altera ajustes, esvazia a Lixeira ou repara o Windows. A tarefa roda apenas quando sua sessão estiver aberta.</p>
-        <button className={monthlyMaintenance ? "btn btn-amber" : "btn btn-primary"} disabled={changingSchedule} onClick={() => void handleMonthlyMaintenance()}>
-          {changingSchedule ? "Salvando..." : monthlyMaintenance ? "Desativar manutenção mensal" : "Agendar manutenção mensal"}
+        <button
+          type="button"
+          className={monthlyMaintenance ? "btn btn-amber" : "btn btn-primary"}
+          disabled={busyKey !== null}
+          onClick={() => void handleMonthlyMaintenance()}
+        >
+          {busyKey === "monthly-maintenance"
+            ? "Salvando..."
+            : monthlyMaintenance
+              ? "Desativar manutenção mensal"
+              : "Agendar manutenção mensal"}
         </button>
       </section>
 
@@ -152,18 +292,13 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
                   <td className="card-sub">{b.created_at.slice(0, 19).replace("T", " ")}</td>
                   <td>
                     <button
+                      type="button"
                       className="btn btn-amber"
                       style={{ padding: "4px 10px" }}
-                      disabled={!isElevated}
-                      onClick={async () => {
-                        try {
-                          setMsg(await api.restoreDriverBackup(b.id));
-                        } catch (e) {
-                          setMsg(String(e));
-                        }
-                      }}
+                      disabled={!isElevated || busyKey !== null}
+                      onClick={() => void handleRestoreDriver(b.id, b.device_name)}
                     >
-                      {isElevated ? "Reinstalar Backup" : "Admin"}
+                      {!isElevated ? "Admin" : busyKey === `driver:${b.id}` ? "Restaurando..." : "Reinstalar Backup"}
                     </button>
                   </td>
                 </tr>
@@ -202,17 +337,13 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
                   <td className="card-sub">{r.created_at.slice(0, 19).replace("T", " ")}</td>
                   <td>
                     <button
+                      type="button"
                       className="btn btn-primary"
                       style={{ padding: "4px 10px" }}
-                      onClick={async () => {
-                        try {
-                          setMsg(await api.restoreRegistryBackup(r.id));
-                        } catch (e) {
-                          setMsg(String(e));
-                        }
-                      }}
+                      disabled={busyKey !== null}
+                      onClick={() => void handleRestoreRegistry(r.id, r.label)}
                     >
-                      Restaurar .reg
+                      {busyKey === `registry:${r.id}` ? "Restaurando..." : "Restaurar .reg"}
                     </button>
                   </td>
                 </tr>

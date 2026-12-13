@@ -1,5 +1,7 @@
 import { AlertCircle, CheckCircle2, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useConfirm } from "../components/ConfirmDialog";
+import { useToast } from "../components/ToastProvider";
 import { api, formatBytes } from "../lib/tauri";
 import type { CleanPreview, CleanReport } from "../types";
 
@@ -7,48 +9,92 @@ interface CleanerPageProps {
   isElevated: boolean;
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export function CleanerPage({ isElevated }: CleanerPageProps) {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [preview, setPreview] = useState<CleanPreview | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [report, setReport] = useState<CleanReport | null>(null);
 
-  const scan = async () => {
+  const isElevatedRef = useRef(isElevated);
+  isElevatedRef.current = isElevated;
+  const prevElevatedRef = useRef(isElevated);
+
+  const scan = useCallback(async () => {
     setScanning(true);
     try {
       const res = await api.scanCleaner();
       setPreview(res);
       setSelected(
         res.categories
-          .filter((c) => c.selected_by_default && (!c.requires_admin || isElevated))
-          .map((c) => c.id)
+          .filter((c) => c.selected_by_default && (!c.requires_admin || isElevatedRef.current))
+          .map((c) => c.id),
       );
+    } catch (err) {
+      toast.error(`Falha ao analisar itens de limpeza: ${errorMessage(err)}`);
     } finally {
       setScanning(false);
     }
-  };
+  }, [toast]);
 
   useEffect(() => {
     void scan();
-  }, []);
+  }, [scan]);
 
-  const handleClean = async () => {
-    if (selected.length === 0) return;
-    setCleaning(true);
-    try {
-      const rep = await api.executeCleaner(selected);
-      setReport(rep);
-      await scan();
-    } finally {
-      setCleaning(false);
-    }
-  };
+  useEffect(() => {
+    if (prevElevatedRef.current === isElevated) return;
+    prevElevatedRef.current = isElevated;
+    if (!preview) return;
+    setSelected((prev) => {
+      if (isElevated) {
+        const toAdd = preview.categories
+          .filter((c) => c.selected_by_default && c.requires_admin && !prev.includes(c.id))
+          .map((c) => c.id);
+        return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+      }
+      const adminIds = new Set(
+        preview.categories.filter((c) => c.requires_admin).map((c) => c.id),
+      );
+      return prev.filter((id) => !adminIds.has(id));
+    });
+  }, [isElevated, preview]);
 
   const selectedBytes =
     preview?.categories
       .filter((c) => selected.includes(c.id))
       .reduce((acc, c) => acc + c.bytes, 0) ?? 0;
+
+  const handleClean = async () => {
+    if (selected.length === 0 || cleaning) return;
+    const accepted = await confirm({
+      title: "Confirmar limpeza selecionada",
+      description: `Remover ${selected.length} categoria(s) selecionada(s) (${formatBytes(selectedBytes)})? A remoção de arquivos temporários não pode ser desfeita pelo aplicativo.`,
+      confirmLabel: "Limpar agora",
+      cancelLabel: "Cancelar",
+      variant: "destructive",
+    });
+    if (!accepted) return;
+
+    setCleaning(true);
+    try {
+      const rep = await api.executeCleaner(selected);
+      setReport(rep);
+      toast.success(
+        `Limpeza concluída: ${formatBytes(rep.bytes_freed)} liberados (${rep.files_deleted} arquivos).`,
+      );
+      await scan();
+    } catch (err) {
+      toast.error(`Falha ao executar limpeza: ${errorMessage(err)}`);
+    } finally {
+      setCleaning(false);
+    }
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -109,6 +155,7 @@ export function CleanerPage({ isElevated }: CleanerPageProps) {
                     <td>
                       <input
                         type="checkbox"
+                        aria-label={`Selecionar ${cat.name}`}
                         checked={checked}
                         disabled={blockedByAdmin}
                         onChange={(e) =>
