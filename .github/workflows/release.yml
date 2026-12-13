@@ -1,0 +1,166 @@
+name: Release (Windows x64)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional version label for manual dispatch builds (e.g. v0.1.0-rc1)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-release:
+    name: Build, Sign & Publish Windows x64
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust toolchain (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+          cache-on-failure: true
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Verify frontend & build assets
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Run Rust workspace tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
+
+      - name: Build Windows x64 binary and NSIS installer
+        run: npx tauri build --bundles nsis --config '{"bundle":{"active":true}}'
+
+      - name: Stage portable & NSIS artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-out | Out-Null
+          Copy-Item "src-tauri/target/release/systempulse.exe" "release-out/SystemPulse.exe"
+
+          $nsisFiles = Get-ChildItem "src-tauri/target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue
+          foreach ($installer in $nsisFiles) {
+            Copy-Item $installer.FullName (Join-Path "release-out" $installer.Name)
+          }
+
+      - name: Optional Authenticode signing (PFX secret or SignPath placeholder)
+        shell: pwsh
+        env:
+          SIGN_CERT_BASE64: ${{ secrets.SIGN_CERT_BASE64 }}
+          SIGN_CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+          SIGN_TIMESTAMP_URL: "http://timestamp.digicert.com"
+        run: |
+          # To use SignPath or Azure Trusted Signing instead of a PFX secret,
+          # replace this step with the corresponding official GitHub Action.
+          if ([string]::IsNullOrWhiteSpace($env:SIGN_CERT_BASE64)) {
+            Write-Host "SIGN_CERT_BASE64 not configured; skipping Authenticode signing."
+            exit 0
+          }
+
+          $certPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:SIGN_CERT_BASE64))
+
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" |
+            Where-Object { $_.FullName -match "\\x64\\signtool\.exe$" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+
+          if (-not $signtool) {
+            Write-Error "signtool.exe not found on runner."
+            exit 1
+          }
+
+          try {
+            Get-ChildItem "release-out" -Filter "*.exe" | ForEach-Object {
+              Write-Host "Signing $($_.Name)..."
+              & $signtool sign /fd SHA256 /f $certPath /p $env:SIGN_CERT_PASSWORD /tr $env:SIGN_TIMESTAMP_URL /td SHA256 $_.FullName
+              if ($LASTEXITCODE -ne 0) {
+                throw "signtool failed for $($_.Name) with exit code $LASTEXITCODE"
+              }
+            }
+          } finally {
+            Remove-Item $certPath -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Smoke-test SystemPulse.exe
+        shell: pwsh
+        run: |
+          $exePath = (Resolve-Path "release-out/SystemPulse.exe").Path
+          $proc = Start-Process -FilePath $exePath -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) {
+            Write-Error "SystemPulse.exe --self-test exited with code $($proc.ExitCode)"
+            exit $proc.ExitCode
+          }
+          if (-not (Test-Path "release-out/self_test_report.json")) {
+            Write-Error "self_test_report.json was not generated!"
+            exit 1
+          }
+          Get-Content "release-out/self_test_report.json"
+
+      - name: Package portable ZIP and generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $env:GITHUB_REF_NAME
+          } elseif (-not [string]::IsNullOrWhiteSpace("${{ inputs.tag }}")) {
+            "${{ inputs.tag }}"
+          } else {
+            "dev-" + $env:GITHUB_SHA.Substring(0, 7)
+          }
+
+          $zipPath = "release-out/SystemPulse-${version}-windows-x64-portable.zip"
+          Compress-Archive -Path "release-out/SystemPulse.exe", "LICENSE", "README.md" -DestinationPath $zipPath -Force
+
+          $artifacts = Get-ChildItem "release-out" -File |
+            Where-Object { $_.Extension -in ".exe", ".zip" } |
+            Sort-Object Name
+
+          $checksumLines = foreach ($file in $artifacts) {
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          $checksumLines | Out-File -Encoding utf8NoBOM "release-out/SHA256SUMS.txt"
+          Get-Content "release-out/SHA256SUMS.txt"
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SystemPulse-Windows-x64
+          path: |
+            release-out/*.exe
+            release-out/*.zip
+            release-out/SHA256SUMS.txt
+            release-out/self_test_report.json
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-out/*.exe
+            release-out/*.zip
+            release-out/SHA256SUMS.txt
