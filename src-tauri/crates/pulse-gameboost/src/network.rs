@@ -3,6 +3,8 @@ use chrono::Utc;
 use pulse_common::{hidden_command, is_elevated};
 use pulse_safety::snapshot::{DnsBackup, MmcssBackup, SnapshotManager};
 use std::collections::VecDeque;
+use std::net::IpAddr;
+use std::str::FromStr;
 use std::time::{Duration, Instant};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::time::timeout;
@@ -232,13 +234,11 @@ pub fn apply_game_qos(game_exe_name: &str, snapshot: &mut SnapshotManager) -> Re
         return Ok(());
     }
     let policy_name = "SystemPulse_ActiveGame";
-    let safe_exe = exe.replace('\'', "");
-    let script = format!(
-        "Remove-NetQosPolicy -Name '{policy_name}' -Confirm:$false -ErrorAction SilentlyContinue; \
-         New-NetQosPolicy -Name '{policy_name}' -AppPathNameMatchCondition '{safe_exe}' -DSCPAction 46 -NetworkProfile All -ErrorAction Stop | Out-Null"
-    );
+    const APPLY_QOS_SCRIPT: &str = "Remove-NetQosPolicy -Name $env:SYSTEMPULSE_QOS_NAME -Confirm:$false -ErrorAction SilentlyContinue; New-NetQosPolicy -Name $env:SYSTEMPULSE_QOS_NAME -AppPathNameMatchCondition $env:SYSTEMPULSE_QOS_EXE -DSCPAction 46 -NetworkProfile All -ErrorAction Stop | Out-Null";
     let out = hidden_command("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .args(["-NoProfile", "-NonInteractive", "-Command", APPLY_QOS_SCRIPT])
+        .env("SYSTEMPULSE_QOS_NAME", policy_name)
+        .env("SYSTEMPULSE_QOS_EXE", exe)
         .output()
         .map_err(|e| format!("Falha ao executar PowerShell QoS: {e}"))?;
     if out.status.success() {
@@ -254,12 +254,16 @@ pub fn apply_game_qos(game_exe_name: &str, snapshot: &mut SnapshotManager) -> Re
 
 pub fn remove_game_qos(snapshot: &mut SnapshotManager) {
     if let Some(policy_name) = snapshot.state.active_qos_policy_name.clone() {
-        let safe_name = policy_name.replace('\'', "");
-        let script = format!(
-            "Remove-NetQosPolicy -Name '{safe_name}' -Confirm:$false -ErrorAction SilentlyContinue"
-        );
+        const REMOVE_QOS_SCRIPT: &str =
+            "Remove-NetQosPolicy -Name $env:SYSTEMPULSE_QOS_NAME -Confirm:$false -ErrorAction SilentlyContinue";
         let _ = hidden_command("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                REMOVE_QOS_SCRIPT,
+            ])
+            .env("SYSTEMPULSE_QOS_NAME", &policy_name)
             .output();
         snapshot.clear_qos_policy();
     }
@@ -424,11 +428,26 @@ if ($route) {
     (None, Vec::new())
 }
 
+pub fn validate_dns_ip(raw: &str) -> Result<IpAddr, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Endereço IP de DNS não pode ser vazio.".to_string());
+    }
+    IpAddr::from_str(trimmed).map_err(|_| {
+        format!(
+            "Endereço IP de DNS inválido: '{trimmed}'. Informe um endereço IPv4 ou IPv6 válido."
+        )
+    })
+}
+
 pub fn apply_dns_provider(
     primary: &str,
     secondary: &str,
     snapshot: &mut SnapshotManager,
 ) -> Result<(), String> {
+    let primary_ip = validate_dns_ip(primary)?;
+    let secondary_ip = validate_dns_ip(secondary)?;
+
     require_admin("Aplicar DNS no Adaptador")?;
     let (iface_opt, current_servers) = read_active_dns_servers();
     let iface = iface_opt.ok_or_else(|| "Nenhuma interface de rede padrão detectada.".to_string())?;
@@ -439,12 +458,12 @@ pub fn apply_dns_provider(
         servers: current_servers,
     });
 
-    let safe_iface = iface.replace('\'', "''");
-    let script = format!(
-        "Set-DnsClientServerAddress -InterfaceAlias '{safe_iface}' -ServerAddresses ('{primary}','{secondary}') -ErrorAction Stop"
-    );
+    const APPLY_DNS_SCRIPT: &str = "Set-DnsClientServerAddress -InterfaceAlias $env:SYSTEMPULSE_DNS_IFACE -ServerAddresses @($env:SYSTEMPULSE_DNS_PRIMARY, $env:SYSTEMPULSE_DNS_SECONDARY) -ErrorAction Stop";
     let out = hidden_command("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .args(["-NoProfile", "-NonInteractive", "-Command", APPLY_DNS_SCRIPT])
+        .env("SYSTEMPULSE_DNS_IFACE", &iface)
+        .env("SYSTEMPULSE_DNS_PRIMARY", primary_ip.to_string())
+        .env("SYSTEMPULSE_DNS_SECONDARY", secondary_ip.to_string())
         .output()
         .map_err(|e| format!("Falha ao aplicar DNS: {e}"))?;
     if out.status.success() {
@@ -459,34 +478,37 @@ pub fn apply_dns_provider(
 }
 
 pub fn restore_dns(snapshot: &mut SnapshotManager) {
+    const RESET_DNS_SCRIPT: &str = "Set-DnsClientServerAddress -InterfaceAlias $env:SYSTEMPULSE_DNS_IFACE -ResetServerAddresses -ErrorAction SilentlyContinue";
+    const RESTORE_DNS_SCRIPT: &str = "$addrs = $env:SYSTEMPULSE_DNS_SERVERS -split ','; Set-DnsClientServerAddress -InterfaceAlias $env:SYSTEMPULSE_DNS_IFACE -ServerAddresses $addrs -ErrorAction SilentlyContinue";
+
     if let Some(backup) = snapshot.state.original_dns.clone() {
-        let safe_iface = backup.interface_alias.replace('\'', "''");
-        let script = if backup.was_dhcp || backup.servers.is_empty() {
-            format!(
-                "Set-DnsClientServerAddress -InterfaceAlias '{safe_iface}' -ResetServerAddresses -ErrorAction SilentlyContinue"
-            )
+        let valid_servers: Vec<String> = backup
+            .servers
+            .iter()
+            .filter_map(|s| validate_dns_ip(s).ok().map(|ip| ip.to_string()))
+            .collect();
+        if backup.was_dhcp || valid_servers.is_empty() {
+            let _ = hidden_command("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", RESET_DNS_SCRIPT])
+                .env("SYSTEMPULSE_DNS_IFACE", &backup.interface_alias)
+                .output();
         } else {
-            let joined = backup
-                .servers
-                .iter()
-                .map(|s| format!("'{s}'"))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!(
-                "Set-DnsClientServerAddress -InterfaceAlias '{safe_iface}' -ServerAddresses ({joined}) -ErrorAction SilentlyContinue"
-            )
-        };
-        let _ = hidden_command("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .output();
+            let _ = hidden_command("powershell")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    RESTORE_DNS_SCRIPT,
+                ])
+                .env("SYSTEMPULSE_DNS_IFACE", &backup.interface_alias)
+                .env("SYSTEMPULSE_DNS_SERVERS", valid_servers.join(","))
+                .output();
+        }
         snapshot.clear_dns();
     } else if let (Some(iface), _) = read_active_dns_servers() {
-        let safe_iface = iface.replace('\'', "''");
-        let script = format!(
-            "Set-DnsClientServerAddress -InterfaceAlias '{safe_iface}' -ResetServerAddresses -ErrorAction SilentlyContinue"
-        );
         let _ = hidden_command("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .args(["-NoProfile", "-NonInteractive", "-Command", RESET_DNS_SCRIPT])
+            .env("SYSTEMPULSE_DNS_IFACE", &iface)
             .output();
     }
 }
@@ -552,7 +574,9 @@ pub fn restore_wifi_scan(snapshot: &mut SnapshotManager) {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_dns_query_packet, compute_jitter};
+    use super::{apply_dns_provider, build_dns_query_packet, compute_jitter, validate_dns_ip};
+    use pulse_safety::snapshot::SnapshotManager;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     #[test]
     fn builds_valid_rfc1035_dns_query() {
@@ -561,5 +585,78 @@ mod tests {
         assert_eq!(pkt[0], 0x12);
         assert_eq!(pkt[1], 0x34);
         assert_eq!(compute_jitter(&[10.0, 14.0, 12.0]), 3.0);
+    }
+
+    #[test]
+    fn validate_dns_ip_accepts_valid_ipv4_and_ipv6() {
+        assert_eq!(
+            validate_dns_ip("1.1.1.1").unwrap(),
+            IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))
+        );
+        assert_eq!(
+            validate_dns_ip("  8.8.8.8  ").unwrap(),
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))
+        );
+        assert_eq!(
+            validate_dns_ip("2606:4700:4700::1111").unwrap(),
+            IpAddr::V6("2606:4700:4700::1111".parse::<Ipv6Addr>().unwrap())
+        );
+        assert_eq!(
+            validate_dns_ip("  2001:4860:4860::8888 ").unwrap(),
+            IpAddr::V6("2001:4860:4860::8888".parse::<Ipv6Addr>().unwrap())
+        );
+    }
+
+    #[test]
+    fn validate_dns_ip_rejects_empty_non_ip_and_injection_payloads() {
+        let bad_inputs = [
+            "",
+            "   ",
+            "abc",
+            "999.999.999.999",
+            "1.1.1.1'); calc.exe; #",
+            "8.8.8.8; Start-Process calc.exe",
+            "1.1.1.1\nwhoami",
+            "$(calc.exe)",
+        ];
+        for payload in bad_inputs {
+            assert!(
+                validate_dns_ip(payload).is_err(),
+                "expected payload to be rejected: {payload:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn apply_dns_provider_rejects_malicious_payloads_before_execution() {
+        let mut snap = SnapshotManager::new_at(
+            std::env::temp_dir().join("systempulse_test_dns_validation"),
+        );
+
+        let err_primary =
+            apply_dns_provider("1.1.1.1'); calc.exe; #", "8.8.8.8", &mut snap).unwrap_err();
+        assert!(
+            err_primary.contains("inválido"),
+            "unexpected error: {err_primary}"
+        );
+
+        let err_secondary =
+            apply_dns_provider("1.1.1.1", "8.8.8.8'); calc.exe; #", &mut snap).unwrap_err();
+        assert!(
+            err_secondary.contains("inválido"),
+            "unexpected error: {err_secondary}"
+        );
+
+        let err_empty = apply_dns_provider("", "8.8.8.8", &mut snap).unwrap_err();
+        assert!(
+            err_empty.contains("vazio"),
+            "unexpected error: {err_empty}"
+        );
+
+        let err_non_ip = apply_dns_provider("1.1.1.1", "abc", &mut snap).unwrap_err();
+        assert!(
+            err_non_ip.contains("inválido"),
+            "unexpected error: {err_non_ip}"
+        );
     }
 }
