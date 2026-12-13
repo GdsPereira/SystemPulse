@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppConfig,
+  CandidateDownloadResult,
+  CandidateInstallResult,
+  CatalogSearchReport,
   ChangeRecord,
   CleanPreview,
   CleanReport,
@@ -8,6 +11,7 @@ import type {
   DiskAnalysisReport,
   DnsBenchmarkResult,
   DriverBackupManifest,
+  DriverCandidate,
   DriverInstallResult,
   DriverSuiteSnapshot,
   NetworkCommunications,
@@ -208,6 +212,27 @@ export const api = {
     ),
   installRuntime: (wingetId: string) =>
     invokeWithTimeout<string>("cmd_install_runtime", { wingetId }, VERY_LONG_IPC_TIMEOUT_MS),
+  searchDriverCatalogs: (includeOnline?: boolean, forceRefresh?: boolean) =>
+    invokeWithTimeout<CatalogSearchReport>(
+      "cmd_drivers_search_catalogs",
+      {
+        includeOnline: includeOnline ?? true,
+        forceRefresh: forceRefresh ?? false,
+      },
+      LONG_IPC_TIMEOUT_MS,
+    ),
+  downloadDriverCandidate: (candidate: DriverCandidate) =>
+    invokeWithTimeout<CandidateDownloadResult>(
+      "cmd_drivers_download_candidate",
+      { candidate },
+      LONG_IPC_TIMEOUT_MS,
+    ),
+  installDriverCandidate: (candidate: DriverCandidate) =>
+    invokeWithTimeout<CandidateInstallResult>(
+      "cmd_drivers_install_candidate",
+      { candidate },
+      VERY_LONG_IPC_TIMEOUT_MS,
+    ),
 
   // Tuner & Startup
   getTunerOverview: () => invokeWithTimeout<TunerOverview>("cmd_get_tuner_overview"),

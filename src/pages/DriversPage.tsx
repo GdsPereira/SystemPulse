@@ -6,7 +6,14 @@ import { RuntimesTab } from "../components/drivers/RuntimesTab";
 import { UpdatesTab } from "../components/drivers/UpdatesTab";
 import { useToast } from "../components/ToastProvider";
 import { api } from "../lib/tauri";
-import type { DriverSuiteSnapshot, PnpDeviceInfo } from "../types";
+import type {
+  CandidateDownloadResult,
+  CandidateInstallResult,
+  CatalogSearchReport,
+  DriverCandidate,
+  DriverSuiteSnapshot,
+  PnpDeviceInfo,
+} from "../types";
 
 interface DriversPageProps {
   isElevated: boolean;
@@ -31,6 +38,17 @@ export function DriversPage({ isElevated }: DriversPageProps) {
   const [query, setQuery] = useState("");
   const [selectedUpdateIds, setSelectedUpdateIds] = useState<string[]>([]);
   const [tab, setTab] = useState<DriversTab>("updates");
+  const [catalogReport, setCatalogReport] = useState<CatalogSearchReport | null>(null);
+  const [searchingCatalogs, setSearchingCatalogs] = useState(false);
+  const [downloadingCandidateId, setDownloadingCandidateId] = useState<string | null>(null);
+  const [installingCandidateId, setInstallingCandidateId] = useState<string | null>(null);
+  const [downloadedResults, setDownloadedResults] = useState<
+    Record<string, CandidateDownloadResult>
+  >({});
+  const [installedResults, setInstalledResults] = useState<Record<string, CandidateInstallResult>>(
+    {},
+  );
+  const [rebootRequiredNotice, setRebootRequiredNotice] = useState<string | null>(null);
 
   const loadLocal = useCallback(async () => {
     setLoading(true);
@@ -146,6 +164,87 @@ export function DriversPage({ isElevated }: DriversPageProps) {
     setSelectedUpdateIds((prev) =>
       checked ? [...prev, updateId] : prev.filter((id) => id !== updateId),
     );
+  };
+
+  const handleSearchCatalogs = async (forceRefresh = false) => {
+    if (searchingCatalogs) return;
+    setSearchingCatalogs(true);
+    toast.info(
+      forceRefresh
+        ? "Atualizando catálogos oficiais (ignorando cache local)..."
+        : "Consultando catálogos oficiais (Microsoft Catalog, OEM, NVIDIA/AMD/Intel)...",
+    );
+    try {
+      const report = await api.searchDriverCatalogs(true, forceRefresh);
+      setCatalogReport(report);
+      if (report.candidates.length > 0) {
+        toast.success(
+          `${report.candidates.length} candidato(s) encontrado(s)${
+            report.cache_hit ? " (cache local)" : ""
+          }.`,
+        );
+      } else {
+        toast.info("Nenhum candidato adicional encontrado nos catálogos oficiais.");
+      }
+    } catch (e) {
+      toast.error(toErrorMessage(e));
+    } finally {
+      setSearchingCatalogs(false);
+    }
+  };
+
+  const handleDownloadCandidate = async (candidate: DriverCandidate) => {
+    if (downloadingCandidateId === candidate.id) return;
+    setDownloadingCandidateId(candidate.id);
+    toast.info(`Baixando e verificando assinatura WinVerifyTrust de ${candidate.device_name}...`);
+    try {
+      const result = await api.downloadDriverCandidate(candidate);
+      setDownloadedResults((prev) => ({ ...prev, [candidate.id]: result }));
+      toast.success(
+        `Download verificado concluído (${result.trust_report.signer ?? "WinVerifyTrust OK"}): ${result.file_path}`,
+      );
+    } catch (e) {
+      toast.error(toErrorMessage(e));
+    } finally {
+      setDownloadingCandidateId((prev) => (prev === candidate.id ? null : prev));
+    }
+  };
+
+  const handleInstallCandidate = async (candidate: DriverCandidate) => {
+    if (!isElevated || installingCandidateId === candidate.id) return;
+
+    const accepted = await confirm({
+      title: `Instalação Guiada Segura — ${candidate.device_name}?`,
+      description: `Antes de instalar a versão ${candidate.candidate_version} (${candidate.source_label}), o SystemPulse executará: (1) verificação obrigatória de integridade SHA-256 e assinatura digital WinVerifyTrust, (2) backup do driver .inf atual e (3) criação de um Ponto de Restauração do Windows.`,
+      confirmLabel: "Instalar com Segurança",
+      variant: "default",
+    });
+    if (!accepted) return;
+
+    setInstallingCandidateId(candidate.id);
+    toast.info(
+      `Executando instalação segura de ${candidate.device_name} (WinVerifyTrust + backup .inf + Ponto de Restauração)...`,
+    );
+    try {
+      const result = await api.installDriverCandidate(candidate);
+      setInstalledResults((prev) => ({ ...prev, [candidate.id]: result }));
+      if (result.reboot_required) {
+        setRebootRequiredNotice(
+          `O driver "${candidate.device_name}" (${candidate.candidate_version}) foi instalado e requer reinicialização do Windows para entrar em vigor.`,
+        );
+        toast.warning(
+          `${candidate.device_name} instalado com sucesso — REINICIALIZAÇÃO NECESSÁRIA.`,
+        );
+      } else {
+        toast.success(
+          `${candidate.device_name} (${candidate.candidate_version}) instalado com segurança.`,
+        );
+      }
+    } catch (e) {
+      toast.error(toErrorMessage(e));
+    } finally {
+      setInstallingCandidateId((prev) => (prev === candidate.id ? null : prev));
+    }
   };
 
   const filteredDevices = useMemo(() => {
@@ -275,6 +374,16 @@ export function DriversPage({ isElevated }: DriversPageProps) {
           onToggleSelect={handleToggleSelect}
           onSearchWua={() => void handleSearchWua()}
           onInstallSelected={() => void handleInstallSelected()}
+          catalogReport={catalogReport}
+          searchingCatalogs={searchingCatalogs}
+          downloadingCandidateId={downloadingCandidateId}
+          installingCandidateId={installingCandidateId}
+          downloadedResults={downloadedResults}
+          installedResults={installedResults}
+          rebootRequiredNotice={rebootRequiredNotice}
+          onSearchCatalogs={(forceRefresh) => void handleSearchCatalogs(forceRefresh)}
+          onDownloadCandidate={(candidate) => void handleDownloadCandidate(candidate)}
+          onInstallCandidate={(candidate) => void handleInstallCandidate(candidate)}
         />
       )}
 

@@ -158,6 +158,75 @@ export interface DriverInstallResult {
   messages: string[];
 }
 
+export type HwidMatchRank =
+  "no_match" | "compatible_id" | "vendor_device" | "subsys" | "exact_subsys_rev";
+
+export type DriverCandidateVerdict = "upgrade" | "same" | "older" | "incompatible_arch";
+
+export type DriverSourceTier =
+  "windows_update" | "microsoft_catalog" | "oem_official" | "silicon_vendor";
+
+export type InstallKind = "inf_cab" | "verified_installer" | "official_portal";
+
+export type TrustStatus = "verified" | "untrusted" | "unsigned" | "error";
+
+export interface TrustVerificationReport {
+  status: TrustStatus;
+  signer: string | null;
+  win_status_code: number;
+  detail: string;
+}
+
+export interface DriverCandidate {
+  id: string;
+  device_name: string;
+  device_hwid: string;
+  matched_hwid: string;
+  match_rank: HwidMatchRank;
+  source_tier: DriverSourceTier;
+  source_label: string;
+  installed_version: string;
+  candidate_version: string;
+  candidate_date: string;
+  download_url: string;
+  expected_sha256: string | null;
+  size_bytes: number | null;
+  changelog_url: string | null;
+  install_kind: InstallKind;
+  trust_status: TrustStatus;
+  verdict: DriverCandidateVerdict;
+}
+
+export interface CatalogSearchReport {
+  candidates: DriverCandidate[];
+  sources_queried: string[];
+  cache_hit: boolean;
+  searched_at: string;
+  warnings: string[];
+}
+
+export interface CandidateDownloadResult {
+  candidate_id: string;
+  file_path: string;
+  size_bytes: number;
+  sha256: string;
+  trust_report: TrustVerificationReport;
+}
+
+export interface CandidateInstallResult {
+  candidate_id: string;
+  installed: boolean;
+  reboot_required: boolean;
+  restore_point_created: boolean;
+  restore_point_message: string;
+  backup_exported: boolean;
+  backup_id: string | null;
+  trust_report: TrustVerificationReport;
+  staging_cleaned: boolean;
+  exit_code: number | null;
+  messages: string[];
+}
+
 export type StartupScope = "HkcuRun" | "HklmRun" | "HklmRunWow64" | "UserStartupFolder";
 
 export type BootImpact = "low" | "medium" | "high";
