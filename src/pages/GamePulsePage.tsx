@@ -1,18 +1,19 @@
+import { Activity, Cpu, Gauge, Play, RotateCcw, Sliders, Square, Wifi } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useConfirm } from "../components/ConfirmDialog";
+import { LiveProcessesTab } from "../components/gamepulse/LiveProcessesTab";
+import { NetworkDnsTab } from "../components/gamepulse/NetworkDnsTab";
+import { PerformanceTab } from "../components/gamepulse/PerformanceTab";
+import { RulesTab } from "../components/gamepulse/RulesTab";
+import { SessionHistoryTab } from "../components/gamepulse/SessionHistoryTab";
+import { useToast } from "../components/ToastProvider";
 import {
-  Activity,
-  Cpu,
-  Gauge,
-  Globe,
-  Play,
-  RotateCcw,
-  Shield,
-  Sliders,
-  Square,
-  Wifi,
-} from "lucide-react";
-import { useEffect, useState } from "react";
+  clearPerformanceHistory,
+  loadPerformanceHistory,
+  PERFORMANCE_SAMPLE_INTERVAL_MS,
+  type PerformanceSample,
+} from "../lib/performanceHistory";
 import { api } from "../lib/tauri";
-import { loadPerformanceHistory, type PerformanceSample } from "../lib/performanceHistory";
 import type {
   DashboardSnapshot,
   DnsBenchmarkResult,
@@ -25,37 +26,81 @@ interface GamePulsePageProps {
   onRefresh: () => Promise<void>;
 }
 
-function chartPoints(samples: PerformanceSample[], key: "cpu" | "ram"): string {
-  if (samples.length < 2) return "";
-  const width = 760;
-  const height = 150;
-  return samples.map((sample, index) => {
-    const x = (index / (samples.length - 1)) * width;
-    const y = height - (Math.max(0, Math.min(100, sample[key])) / 100) * height;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(" ");
+type GamePulseSubTab = "live" | "performance" | "network" | "history" | "rules";
+
+const PERFORMANCE_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+function toErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export function GamePulsePage({ snapshot, onRefresh }: GamePulsePageProps) {
-  const [subTab, setSubTab] = useState<"live" | "performance" | "network" | "history" | "rules">("live");
+  const toast = useToast();
+  const confirm = useConfirm();
+
+  const [subTab, setSubTab] = useState<GamePulseSubTab>("live");
   const [manualName, setManualName] = useState("Modo Jogo Manual");
   const [dnsResults, setDnsResults] = useState<DnsBenchmarkResult[]>([]);
-  const [runningDns, setRunningDns] = useState(false);
   const [history, setHistory] = useState<SessionReport[]>([]);
   const [newWhitelist, setNewWhitelist] = useState("");
   const [newGame, setNewGame] = useState("");
-  const [msg, setMsg] = useState<string | null>(null);
-  const [performanceHistory, setPerformanceHistory] = useState<PerformanceSample[]>(loadPerformanceHistory);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [performanceHistory, setPerformanceHistory] = useState<PerformanceSample[]>(
+    loadPerformanceHistory,
+  );
 
+  // Update in-memory performance history when a new sample interval has elapsed,
+  // avoiding localStorage reads/JSON.parse on every 3s snapshot tick.
   useEffect(() => {
-    if (snapshot) setPerformanceHistory(loadPerformanceHistory());
+    if (!snapshot) return;
+    const now = Date.now();
+    setPerformanceHistory((prev) => {
+      const lastAt = prev.length > 0 ? prev[prev.length - 1].at : 0;
+      if (lastAt > 0 && now - lastAt < PERFORMANCE_SAMPLE_INTERVAL_MS) {
+        return prev;
+      }
+      const cutoff = now - PERFORMANCE_RETENTION_MS;
+      const sample: PerformanceSample = {
+        at: now,
+        cpu: snapshot.cpu_total_pct,
+        ram: snapshot.ram_used_pct,
+        gpu: snapshot.gpu.available ? snapshot.gpu.utilization_pct : null,
+        ping: snapshot.network.current_ping_ms,
+      };
+      return [...prev.filter((item) => item.at >= cutoff), sample];
+    });
   }, [snapshot]);
 
   useEffect(() => {
-    if (subTab === "history") {
-      void api.getSessionHistory().then(setHistory);
-    }
-  }, [subTab]);
+    if (subTab !== "history") return;
+    let cancelled = false;
+    void api
+      .getSessionHistory()
+      .then((items) => {
+        if (!cancelled) setHistory(items);
+      })
+      .catch((e) => {
+        if (!cancelled) toast.error(toErrorMessage(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, toast]);
+
+  const runAction = useCallback(
+    async (key: string, action: () => Promise<void>) => {
+      if (busyKey === key) return;
+      setBusyKey(key);
+      try {
+        await action();
+      } catch (e) {
+        toast.error(toErrorMessage(e));
+      } finally {
+        setBusyKey((prev) => (prev === key ? null : prev));
+      }
+    },
+    [busyKey, toast],
+  );
 
   if (!snapshot) {
     return <div className="card">Carregando telemetria do GamePulse Turbo...</div>;
@@ -63,136 +108,190 @@ export function GamePulsePage({ snapshot, onRefresh }: GamePulsePageProps) {
 
   const isGaming = snapshot.mode === "gaming";
 
-  const handleProfileChange = async (profile: TurboProfile) => {
-    await api.setTurboProfile(profile);
-    await onRefresh();
-  };
-
-  const handleToggleManual = async () => {
-    await api.toggleManualGameMode(!isGaming, manualName);
-    await onRefresh();
-  };
-
-  const handleContain = async (pid: number) => {
-    try {
-      const m = await api.containProcessNow(pid);
-      setMsg(m);
+  const handleProfileChange = (profile: TurboProfile) => {
+    void runAction(`profile:${profile}`, async () => {
+      await api.setTurboProfile(profile);
       await onRefresh();
-    } catch (e) {
-      setMsg(String(e));
-    }
+    });
   };
 
-  const handleRestore = async (pid: number) => {
-    try {
-      const m = await api.restoreProcessNow(pid);
-      setMsg(m);
+  const handleToggleManual = () => {
+    void runAction("manual-toggle", async () => {
+      await api.toggleManualGameMode(!isGaming, manualName);
       await onRefresh();
-    } catch (e) {
-      setMsg(String(e));
-    }
+    });
   };
 
-  const handleDnsBench = async () => {
-    setRunningDns(true);
-    try {
+  const handleRollback = () => {
+    void runAction("rollback", async () => {
+      await api.triggerFullRollback();
+      await onRefresh();
+      toast.success("Rollback completo concluído.");
+    });
+  };
+
+  const handleContain = (pid: number) => {
+    void runAction(`contain:${pid}`, async () => {
+      const msg = await api.containProcessNow(pid);
+      toast.success(msg);
+      await onRefresh();
+    });
+  };
+
+  const handleRestore = (pid: number) => {
+    void runAction(`restore:${pid}`, async () => {
+      const msg = await api.restoreProcessNow(pid);
+      toast.success(msg);
+      await onRefresh();
+    });
+  };
+
+  const handleDnsBench = () => {
+    void runAction("dns-bench", async () => {
       setDnsResults(await api.runDnsBenchmark());
-    } finally {
-      setRunningDns(false);
-    }
+    });
   };
 
-  const handleApplyDns = async (primary: string, secondary: string) => {
-    try {
-      setMsg(await api.applyDns(primary, secondary));
+  const handleResetDns = () => {
+    void runAction("dns-reset", async () => {
+      const msg = await api.resetDns();
+      toast.success(msg);
       await onRefresh();
-    } catch (e) {
-      setMsg(String(e));
-    }
+    });
   };
 
-  const exportPerformanceHistory = () => {
-    const rows = [
-      ["data_hora", "cpu_pct", "ram_pct", "gpu_pct", "ping_ms"],
-      ...performanceHistory.map((sample) => [
-        new Date(sample.at).toISOString(), sample.cpu.toFixed(1), sample.ram.toFixed(1),
-        sample.gpu == null ? "" : sample.gpu.toFixed(1), sample.ping == null ? "" : sample.ping.toFixed(1),
-      ]),
-    ];
-    const csv = "\uFEFF" + rows.map((row) => row.join(";")).join("\r\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `systempulse-desempenho-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  const handleApplyDns = (primary: string, secondary: string) => {
+    void runAction(`dns-apply:${primary}`, async () => {
+      const msg = await api.applyDns(primary, secondary);
+      toast.success(msg);
+      await onRefresh();
+    });
   };
 
-  const clearPerformanceHistory = () => {
-    if (!window.confirm("Apagar o histórico local de desempenho deste computador?")) return;
+  const handleClearPerformanceHistory = async () => {
+    const accepted = await confirm({
+      title: "Apagar histórico de desempenho?",
+      description: "Esta ação removerá o histórico local de desempenho salvo neste computador.",
+      confirmLabel: "Apagar",
+      variant: "destructive",
+    });
+    if (!accepted) return;
+    clearPerformanceHistory();
     setPerformanceHistory([]);
-    try { localStorage.removeItem("systempulse.performance.history.v1"); } catch { /* storage can be unavailable */ }
+    toast.success("Histórico local de desempenho apagado.");
   };
 
-  const handleAddWhitelist = async () => {
+  const handleClearSessionHistory = async () => {
+    const accepted = await confirm({
+      title: "Limpar relatórios pós-partida?",
+      description: "Todos os relatórios de sessões anteriores serão removidos permanentemente.",
+      confirmLabel: "Limpar",
+      variant: "destructive",
+    });
+    if (!accepted) return;
+    await runAction("clear-sessions", async () => {
+      await api.clearSessionHistory();
+      setHistory([]);
+      toast.success("Histórico de sessões apagado.");
+    });
+  };
+
+  const handleAddWhitelist = () => {
     const clean = newWhitelist.trim().toLowerCase();
     if (!clean) return;
-    const next = Array.from(new Set([...snapshot.config.user_whitelist, clean]));
-    await api.updateWhitelist(next);
-    setNewWhitelist("");
-    await onRefresh();
+    void runAction("whitelist-add", async () => {
+      const next = Array.from(new Set([...snapshot.config.user_whitelist, clean]));
+      await api.updateWhitelist(next);
+      setNewWhitelist("");
+      await onRefresh();
+      toast.success(`${clean} adicionado à whitelist.`);
+    });
   };
 
-  const handleRemoveWhitelist = async (exe: string) => {
-    const next = snapshot.config.user_whitelist.filter((w) => w !== exe);
-    await api.updateWhitelist(next);
-    await onRefresh();
+  const handleRemoveWhitelist = (exe: string) => {
+    void runAction(`whitelist-remove:${exe}`, async () => {
+      const next = snapshot.config.user_whitelist.filter((w) => w !== exe);
+      await api.updateWhitelist(next);
+      await onRefresh();
+    });
+  };
+
+  const handleAddCustomGame = () => {
+    const clean = newGame.trim();
+    if (!clean) return;
+    void runAction("game-add", async () => {
+      await api.addCustomGame(clean);
+      setNewGame("");
+      await onRefresh();
+      toast.success(`${clean} adicionado aos jogos manuais.`);
+    });
+  };
+
+  const handleRemoveCustomGame = (exe: string) => {
+    void runAction(`game-remove:${exe}`, async () => {
+      await api.removeCustomGame(exe);
+      await onRefresh();
+    });
+  };
+
+  const handleToggleStartup = (enabled: boolean) => {
+    void runAction("startup-toggle", async () => {
+      await api.updateConfig({ ...snapshot.config, run_at_startup: enabled });
+      await onRefresh();
+    });
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {/* Header & Perfis */}
-      <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+      <div
+        className="card"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 12,
+        }}
+      >
         <div>
           <h2 className="card-title" style={{ fontSize: 17 }}>
             <Activity size={18} color="#10b981" /> GamePulse Turbo — Zero Intervenção no Jogo
           </h2>
           <p className="card-sub">
-            100% compatível com Vanguard, EasyAntiCheat, BattlEye e FACEIT. Topologia: {snapshot.topology.summary}
+            100% compatível com Vanguard, EasyAntiCheat, BattlEye e FACEIT. Topologia:{" "}
+            {snapshot.topology.summary}
           </p>
         </div>
 
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <button
+            type="button"
             className={`btn ${snapshot.turbo_profile === "gaming" ? "btn-primary" : ""}`}
+            disabled={busyKey === "profile:gaming"}
             onClick={() => handleProfileChange("gaming")}
           >
             Modo Jogo (Auto)
           </button>
           <button
+            type="button"
             className={`btn ${snapshot.turbo_profile === "work_focus" ? "btn-cyan" : ""}`}
+            disabled={busyKey === "profile:work_focus"}
             onClick={() => handleProfileChange("work_focus")}
             title="Reduz a interferência de atualizadores e indexadores em segundo plano durante o trabalho."
           >
             Projeto / Trabalho
           </button>
           <button
+            type="button"
             className={`btn ${snapshot.turbo_profile === "passive" ? "btn-amber" : ""}`}
+            disabled={busyKey === "profile:passive"}
             onClick={() => handleProfileChange("passive")}
           >
             Passivo
           </button>
         </div>
       </div>
-
-      {msg && (
-        <div className="toast-banner">
-          <span>{msg}</span>
-          <button className="btn" style={{ padding: "3px 8px" }} onClick={() => setMsg(null)}>
-            OK
-          </button>
-        </div>
-      )}
 
       {/* Métricas ao vivo */}
       <div className="grid-4">
@@ -246,35 +345,47 @@ export function GamePulsePage({ snapshot, onRefresh }: GamePulsePageProps) {
       </div>
 
       {/* Barra de ativação manual */}
-      <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+      <div
+        className="card"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 10,
+        }}
+      >
         <div>
           {snapshot.active_game ? (
             <span className="pill green">
               Ativo: {snapshot.active_game.exe_name} ({snapshot.active_game.elapsed_secs}s)
             </span>
           ) : (
-            <span className="pill muted">
-              Aguardando jogo (ou ative manualmente ao lado)
-            </span>
+            <span className="pill muted">Aguardando jogo (ou ative manualmente ao lado)</span>
           )}
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <input
             className="input"
+            aria-label="Rótulo da sessão manual"
             value={manualName}
             onChange={(e) => setManualName(e.target.value)}
             placeholder="Rótulo sessão manual"
           />
           <button
+            type="button"
             className={`btn ${isGaming ? "btn-danger" : "btn-primary"}`}
+            disabled={busyKey === "manual-toggle"}
             onClick={handleToggleManual}
           >
             {isGaming ? <Square size={14} /> : <Play size={14} />}
             {isGaming ? "Parar Game Boost" : "Ativar Modo Jogo"}
           </button>
           <button
+            type="button"
             className="btn"
-            onClick={() => void api.triggerFullRollback().then(onRefresh)}
+            disabled={busyKey === "rollback"}
+            onClick={handleRollback}
             title="Restaura prioridades, energia, QoS e serviços agora"
           >
             <RotateCcw size={14} /> Rollback
@@ -283,331 +394,105 @@ export function GamePulsePage({ snapshot, onRefresh }: GamePulsePageProps) {
       </div>
 
       {/* Sub-abas GamePulse */}
-      <div style={{ display: "flex", gap: 8 }}>
-        <button className={`btn ${subTab === "live" ? "btn-primary" : ""}`} onClick={() => setSubTab("live")}>
+      <div role="tablist" aria-label="Seções do GamePulse" style={{ display: "flex", gap: 8 }}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "live"}
+          className={`btn ${subTab === "live" ? "btn-primary" : ""}`}
+          onClick={() => setSubTab("live")}
+        >
           Processos & Contenção
         </button>
-        <button className={`btn ${subTab === "performance" ? "btn-primary" : ""}`} onClick={() => setSubTab("performance")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "performance"}
+          className={`btn ${subTab === "performance" ? "btn-primary" : ""}`}
+          onClick={() => setSubTab("performance")}
+        >
           Histórico de Desempenho
         </button>
-        <button className={`btn ${subTab === "network" ? "btn-primary" : ""}`} onClick={() => setSubTab("network")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "network"}
+          className={`btn ${subTab === "network" ? "btn-primary" : ""}`}
+          onClick={() => setSubTab("network")}
+        >
           Rede & DNS Benchmark
         </button>
-        <button className={`btn ${subTab === "history" ? "btn-primary" : ""}`} onClick={() => setSubTab("history")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "history"}
+          className={`btn ${subTab === "history" ? "btn-primary" : ""}`}
+          onClick={() => setSubTab("history")}
+        >
           Relatórios Pós-Partida
         </button>
-        <button className={`btn ${subTab === "rules" ? "btn-primary" : ""}`} onClick={() => setSubTab("rules")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "rules"}
+          className={`btn ${subTab === "rules" ? "btn-primary" : ""}`}
+          onClick={() => setSubTab("rules")}
+        >
           Regras & Whitelist
         </button>
       </div>
 
-      {subTab === "performance" && (
-        <div className="grid-2">
-          <div className="card performance-history-card">
-            <div className="performance-heading">
-              <div><div className="card-title"><Activity size={15} color="#71cdb0" /> Uso do sistema</div>
-                <p className="card-sub">Amostras a cada 30 s · retenção local de até 24 h · sem envio pela rede</p></div>
-              <div className="performance-actions">
-                <button className="btn" onClick={exportPerformanceHistory} disabled={!performanceHistory.length}>Exportar CSV</button>
-                <button className="btn btn-danger" onClick={clearPerformanceHistory} disabled={!performanceHistory.length}>Limpar</button>
-              </div>
-            </div>
-            {performanceHistory.length < 2 ? (
-              <div className="empty-state">
-                <div className="empty-state-icon"><Activity size={21} /></div>
-                <strong>Coletando histórico</strong>
-                <span>Deixe esta tela aberta por pelo menos 30 segundos para começar a comparar as medições.</span>
-              </div>
-            ) : (
-              <>
-                <div className="performance-chart-legend"><span><i className="legend-cpu" /> CPU</span><span><i className="legend-ram" /> RAM</span></div>
-                <div className="performance-chart-wrap">
-                  <div className="performance-y-labels"><span>100%</span><span>50%</span><span>0%</span></div>
-                  <svg className="performance-chart" viewBox="0 0 760 150" preserveAspectRatio="none" role="img" aria-label="Histórico de uso de CPU e RAM">
-                    <line x1="0" y1="0" x2="760" y2="0" />
-                    <line x1="0" y1="75" x2="760" y2="75" />
-                    <line x1="0" y1="150" x2="760" y2="150" />
-                    <polyline className="chart-cpu" points={chartPoints(performanceHistory.slice(-60), "cpu")} />
-                    <polyline className="chart-ram" points={chartPoints(performanceHistory.slice(-60), "ram")} />
-                  </svg>
-                </div>
-                <div className="performance-chart-labels"><span>{new Date(performanceHistory.slice(-60)[0].at).toLocaleTimeString()}</span><span>Agora</span></div>
-                <div className="performance-summary">
-                  <span>GPU atual <strong>{snapshot.gpu.available ? `${snapshot.gpu.utilization_pct.toFixed(0)}%` : "Sem leitura"}</strong></span>
-                  <span>Ping atual <strong>{snapshot.network.current_ping_ms == null ? "Sem leitura" : `${snapshot.network.current_ping_ms.toFixed(1)} ms`}</strong></span>
-                  <span>Amostras <strong>{performanceHistory.length}</strong></span>
-                </div>
-              </>
-            )}
-          </div>
-          <div className="card performance-process-card">
-            <div className="card-title"><Cpu size={15} color="#78c3df" /> Maior consumo neste momento</div>
-            <p className="card-sub">Valores instantâneos, ordenados pelo uso de CPU.</p>
-            <div className="performance-process-list">
-              {[...snapshot.processes].sort((a, b) => b.cpu_pct - a.cpu_pct).slice(0, 8).map((process) => (
-                <div className="performance-process-row" key={process.pid}>
-                  <span className="performance-process-name" title={process.exe_name}>{process.exe_name}<small>PID {process.pid}</small></span>
-                  <span>{process.cpu_pct.toFixed(1)}%<small>CPU</small></span>
-                  <span>{process.memory_mb.toFixed(0)} MB<small>RAM</small></span>
-                </div>
-              ))}
-              {!snapshot.processes.length && <div className="empty-state"><span>Nenhum processo disponível para exibir.</span></div>}
-            </div>
-          </div>
-        </div>
+      {subTab === "live" && (
+        <LiveProcessesTab
+          processes={snapshot.processes}
+          busyKey={busyKey}
+          onContain={handleContain}
+          onRestore={handleRestore}
+        />
       )}
 
-      {subTab === "live" && (
-        <div className="card" style={{ maxHeight: 380, overflowY: "auto" }}>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Processo</th>
-                <th>CPU</th>
-                <th>RAM</th>
-                <th>Impacto</th>
-                <th>Estado</th>
-                <th>Ação</th>
-              </tr>
-            </thead>
-            <tbody>
-              {snapshot.processes.slice(0, 25).map((p) => (
-                <tr key={p.pid}>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{p.exe_name}</div>
-                    <div className="card-sub">PID {p.pid}</div>
-                  </td>
-                  <td>{p.cpu_pct.toFixed(1)}%</td>
-                  <td>{p.memory_mb.toFixed(0)} MB</td>
-                  <td>
-                    <span
-                      className={`pill ${
-                        p.impact_score >= 25
-                          ? "red"
-                          : p.impact_score >= 12
-                            ? "amber"
-                            : "muted"
-                      }`}
-                    >
-                      {p.impact_score.toFixed(1)}
-                    </span>
-                  </td>
-                  <td>
-                    {p.containment === "protected" && <span className="pill sky">Protegido</span>}
-                    {p.containment === "contained" && <span className="pill green">Contido (E-Cores)</span>}
-                    {p.containment === "ram_trimmed" && <span className="pill amber">RAM Trim</span>}
-                    {p.containment === "normal" && <span className="pill muted">Normal</span>}
-                  </td>
-                  <td>
-                    {p.containment === "contained" ? (
-                      <button className="btn" style={{ padding: "4px 8px" }} onClick={() => handleRestore(p.pid)}>
-                        Restaurar
-                      </button>
-                    ) : p.containment !== "protected" ? (
-                      <button className="btn btn-amber" style={{ padding: "4px 8px" }} onClick={() => handleContain(p.pid)}>
-                        Conter
-                      </button>
-                    ) : (
-                      <span className="card-sub">Intocável</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {subTab === "performance" && (
+        <PerformanceTab
+          snapshot={snapshot}
+          performanceHistory={performanceHistory}
+          onClearHistory={() => void handleClearPerformanceHistory()}
+        />
       )}
 
       {subTab === "network" && (
-        <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-            <div>
-              <div className="card-title">
-                <Globe size={15} color="#38bdf8" /> DNS Ativo: {snapshot.network.active_dns.join(", ") || "DHCP / Automático"}
-              </div>
-              <div className="card-sub">
-                MMCSS: {snapshot.network.mmcss_active ? "Ativo" : "Padrão"} • QoS DSCP 46: {snapshot.network.qos_active ? "Ativo" : "Inativo"}
-              </div>
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <button className="btn btn-cyan" onClick={handleDnsBench} disabled={runningDns}>
-                {runningDns ? "Testando..." : "Testar DNS (Ping/Jitter)"}
-              </button>
-              <button
-                className="btn"
-                onClick={() => void api.resetDns().then((m) => { setMsg(m); return onRefresh(); })}
-              >
-                Restaurar DNS DHCP
-              </button>
-            </div>
-          </div>
-
-          {dnsResults.length > 0 && (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Provedor</th>
-                  <th>Primário / Secundário</th>
-                  <th>Média</th>
-                  <th>Mínimo</th>
-                  <th>Perda</th>
-                  <th>Aplicar</th>
-                </tr>
-              </thead>
-              <tbody>
-                {dnsResults.map((d) => (
-                  <tr key={d.provider}>
-                    <td style={{ fontWeight: 700 }}>{d.provider}</td>
-                    <td className="card-sub">
-                      {d.primary} / {d.secondary}
-                    </td>
-                    <td>{d.avg_ms != null ? `${d.avg_ms.toFixed(1)} ms` : "Timeout"}</td>
-                    <td>{d.min_ms != null ? `${d.min_ms.toFixed(1)} ms` : "-"}</td>
-                    <td>{d.loss_pct.toFixed(0)}%</td>
-                    <td>
-                      <button
-                        className="btn btn-primary"
-                        style={{ padding: "4px 10px" }}
-                        disabled={!snapshot.is_elevated}
-                        onClick={() => handleApplyDns(d.primary, d.secondary)}
-                      >
-                        {snapshot.is_elevated ? "Usar" : "Admin"}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+        <NetworkDnsTab
+          network={snapshot.network}
+          isElevated={snapshot.is_elevated}
+          dnsResults={dnsResults}
+          busyKey={busyKey}
+          onRunBenchmark={handleDnsBench}
+          onResetDns={handleResetDns}
+          onApplyDns={handleApplyDns}
+        />
       )}
 
       {subTab === "history" && (
-        <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span className="card-title">Sessões Anteriores ({history.length})</span>
-            <button
-              className="btn btn-danger"
-              onClick={() => void api.clearSessionHistory().then(() => setHistory([]))}
-            >
-              Limpar Histórico
-            </button>
-          </div>
-          {history.length === 0 ? (
-            <p className="card-sub">Nenhuma sessão encerrada ainda.</p>
-          ) : (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Jogo</th>
-                  <th>Duração</th>
-                  <th>Pico RAM</th>
-                  <th>Ping Médio</th>
-                  <th>Contenções</th>
-                  <th>Maior Vilão</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((h) => (
-                  <tr key={h.id}>
-                    <td style={{ fontWeight: 600 }}>{h.game_name}</td>
-                    <td>{h.duration_secs}s</td>
-                    <td>{h.peak_ram_pct.toFixed(0)}%</td>
-                    <td>{h.avg_ping_ms != null ? `${h.avg_ping_ms.toFixed(1)} ms` : "-"}</td>
-                    <td>{h.total_contained_actions}</td>
-                    <td className="card-sub">{h.top_villains[0]?.exe_name ?? "-"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+        <SessionHistoryTab
+          history={history}
+          busyKey={busyKey}
+          onClearHistory={() => void handleClearSessionHistory()}
+        />
       )}
 
       {subTab === "rules" && (
-        <div className="grid-2">
-          <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <div className="card-title">
-              <Shield size={15} color="#10b981" /> Whitelist (Nunca Conter)
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <input
-                className="input"
-                style={{ flex: 1 }}
-                placeholder="ex: spotify.exe"
-                value={newWhitelist}
-                onChange={(e) => setNewWhitelist(e.target.value)}
-              />
-              <button className="btn btn-primary" onClick={handleAddWhitelist}>
-                Adicionar
-              </button>
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {snapshot.config.user_whitelist.map((w) => (
-                <button
-                  key={w}
-                  className="pill green"
-                  style={{ cursor: "pointer" }}
-                  onClick={() => handleRemoveWhitelist(w)}
-                  title="Clique para remover"
-                >
-                  {w} ×
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <div className="card-title">Jogos Manuais & Autostart</div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <input
-                className="input"
-                style={{ flex: 1 }}
-                placeholder="ex: meujogo.exe"
-                value={newGame}
-                onChange={(e) => setNewGame(e.target.value)}
-              />
-              <button
-                className="btn btn-cyan"
-                onClick={async () => {
-                  try {
-                    await api.addCustomGame(newGame);
-                    setNewGame("");
-                    await onRefresh();
-                  } catch (e) {
-                    setMsg(String(e));
-                  }
-                }}
-              >
-                Adicionar Jogo
-              </button>
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {snapshot.config.custom_games.map((g) => (
-                <button
-                  key={g}
-                  className="pill sky"
-                  style={{ cursor: "pointer" }}
-                  onClick={() => void api.removeCustomGame(g).then(onRefresh)}
-                >
-                  {g} ×
-                </button>
-              ))}
-            </div>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={snapshot.config.run_at_startup}
-                onChange={(e) =>
-                  void api
-                    .updateConfig({ ...snapshot.config, run_at_startup: e.target.checked })
-                    .then(onRefresh)
-                }
-              />
-              Iniciar SystemPulse minimizado na bandeja com o Windows
-            </label>
-          </div>
-        </div>
+        <RulesTab
+          config={snapshot.config}
+          newWhitelist={newWhitelist}
+          newGame={newGame}
+          busyKey={busyKey}
+          onWhitelistChange={setNewWhitelist}
+          onNewGameChange={setNewGame}
+          onAddWhitelist={handleAddWhitelist}
+          onRemoveWhitelist={handleRemoveWhitelist}
+          onAddCustomGame={handleAddCustomGame}
+          onRemoveCustomGame={handleRemoveCustomGame}
+          onToggleStartup={handleToggleStartup}
+        />
       )}
     </div>
   );
