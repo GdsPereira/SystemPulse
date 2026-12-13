@@ -1,6 +1,10 @@
-use pulse_common::hidden_command;
+use pulse_common::process::run_powershell_script;
 use serde::{Deserialize, Serialize};
-use std::process::Stdio;
+use std::time::Duration;
+
+const SECURITY_QUERY_TIMEOUT: Duration = Duration::from_secs(20);
+const DEFENDER_UPDATE_TIMEOUT: Duration = Duration::from_secs(90);
+const DEFENDER_QUICK_SCAN_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProtectionOverview {
@@ -37,45 +41,62 @@ pub struct NetworkCommunications {
     pub udp: Vec<UdpEndpointItem>,
 }
 
-fn run_powershell(script: &str) -> Result<String, String> {
-    let output = hidden_command("powershell.exe")
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "RemoteSigned",
-            "-Command",
-            script,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
+fn run_powershell(script: &str, timeout: Duration) -> Result<String, String> {
+    let output = run_powershell_script(script, &[], timeout)
         .map_err(|e| format!("Não foi possível consultar o Windows: {e}"))?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    if output.timed_out {
+        return Err("Tempo limite excedido ao consultar o Windows.".into());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    if !output.success {
+        let err = output.stderr.trim();
+        let msg = if err.is_empty() {
+            output.stdout.trim()
+        } else {
+            err
+        };
+        return Err(msg.to_owned());
+    }
+    Ok(output.stdout.trim().to_owned())
 }
 
 pub fn get_protection_overview() -> ProtectionOverview {
     let script = "$ErrorActionPreference='Stop'; $mp=Get-MpComputerStatus; $fw=@(Get-NetFirewallProfile | Where-Object {$_.Enabled} | ForEach-Object {$_.Name}); $sig=$mp.AntivirusSignatureLastUpdated; $sigText=if($sig){$sig.ToString('o')}else{$null}; [pscustomobject]@{antivirus=$mp.AntivirusEnabled;realtime=$mp.RealTimeProtectionEnabled;signatures=$sigText;firewall=$fw} | ConvertTo-Json -Compress";
-    match run_powershell(script).and_then(|s| serde_json::from_str::<serde_json::Value>(&s).map_err(|e| e.to_string())) {
+    match run_powershell(script, SECURITY_QUERY_TIMEOUT)
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).map_err(|e| e.to_string()))
+    {
         Ok(value) => ProtectionOverview {
             available: true,
             antivirus_enabled: value.get("antivirus").and_then(|v| v.as_bool()),
             realtime_enabled: value.get("realtime").and_then(|v| v.as_bool()),
-            signatures_updated: value.get("signatures").and_then(|v| v.as_str()).map(str::to_owned),
-            firewall_profiles_enabled: value.get("firewall").map(|v| {
-                if let Some(items) = v.as_array() {
-                    items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect()
-                } else {
-                    v.as_str().map(|item| vec![item.to_owned()]).unwrap_or_default()
-                }
-            }).unwrap_or_default(),
+            signatures_updated: value
+                .get("signatures")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
+            firewall_profiles_enabled: value
+                .get("firewall")
+                .map(|v| {
+                    if let Some(items) = v.as_array() {
+                        items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(str::to_owned))
+                            .collect()
+                    } else {
+                        v.as_str().map(|item| vec![item.to_owned()]).unwrap_or_default()
+                    }
+                })
+                .unwrap_or_default(),
             warning: None,
         },
-        Err(error) => ProtectionOverview { available: false, antivirus_enabled: None, realtime_enabled: None, signatures_updated: None, firewall_profiles_enabled: Vec::new(), warning: Some(format!("O estado do Defender não pôde ser lido (outro antivírus pode ser o provedor ativo): {error}")) },
+        Err(error) => ProtectionOverview {
+            available: false,
+            antivirus_enabled: None,
+            realtime_enabled: None,
+            signatures_updated: None,
+            firewall_profiles_enabled: Vec::new(),
+            warning: Some(format!(
+                "O estado do Defender não pôde ser lido (outro antivírus pode ser o provedor ativo): {error}"
+            )),
+        },
     }
 }
 
@@ -97,16 +118,23 @@ $udp=@(Get-NetUDPEndpoint -ErrorAction SilentlyContinue | ForEach-Object {
 })
 [pscustomobject]@{tcp=$tcp;udp=$udp} | ConvertTo-Json -Depth 4 -Compress
 "#;
-    let output = run_powershell(script)?;
-    serde_json::from_str::<NetworkCommunications>(&output)
-        .map_err(|error| format!("Não foi possível interpretar a tabela de conexões do Windows: {error}"))
+    let output = run_powershell(script, SECURITY_QUERY_TIMEOUT)?;
+    serde_json::from_str::<NetworkCommunications>(&output).map_err(|error| {
+        format!("Não foi possível interpretar a tabela de conexões do Windows: {error}")
+    })
 }
 
 pub fn run_defender_maintenance(quick_scan: bool) -> Result<String, String> {
-    let script = if quick_scan {
-        "Update-MpSignature; Start-MpScan -ScanType QuickScan; 'Atualização de assinaturas e verificação rápida solicitadas.'"
+    let (script, timeout) = if quick_scan {
+        (
+            "Update-MpSignature; Start-MpScan -ScanType QuickScan; 'Atualização de assinaturas e verificação rápida solicitadas.'",
+            DEFENDER_QUICK_SCAN_TIMEOUT,
+        )
     } else {
-        "Update-MpSignature; 'Atualização de assinaturas solicitada.'"
+        (
+            "Update-MpSignature; 'Atualização de assinaturas solicitada.'",
+            DEFENDER_UPDATE_TIMEOUT,
+        )
     };
-    run_powershell(script)
+    run_powershell(script, timeout)
 }
