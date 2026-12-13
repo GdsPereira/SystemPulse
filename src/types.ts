@@ -79,12 +79,7 @@ export interface CleanReport {
 }
 
 export type DeviceCategory =
-  | "gpu"
-  | "network"
-  | "audio"
-  | "storage_chipset"
-  | "usb_peripheral"
-  | "other";
+  "gpu" | "network" | "audio" | "storage_chipset" | "usb_peripheral" | "other";
 
 export type DriverStatus = "healthy" | "problem" | "generic_inbox" | "update_available";
 
@@ -142,8 +137,7 @@ export interface WuaDriverUpdate {
 }
 
 export type WuaSearchOutcome =
-  | { status: "ok"; updates: WuaDriverUpdate[] }
-  | { status: "unavailable"; reason: string };
+  { status: "ok"; updates: WuaDriverUpdate[] } | { status: "unavailable"; reason: string };
 
 export interface DriverSuiteSnapshot {
   devices: PnpDeviceInfo[];
@@ -164,11 +158,7 @@ export interface DriverInstallResult {
   messages: string[];
 }
 
-export type StartupScope =
-  | "HkcuRun"
-  | "HklmRun"
-  | "HklmRunWow64"
-  | "UserStartupFolder";
+export type StartupScope = "HkcuRun" | "HklmRun" | "HklmRunWow64" | "UserStartupFolder";
 
 export type BootImpact = "low" | "medium" | "high";
 

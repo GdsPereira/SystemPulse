@@ -3,7 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfirm } from "../components/ConfirmDialog";
 import { useToast } from "../components/ToastProvider";
 import { api } from "../lib/tauri";
-import type { NetworkCommunications, ProtectionOverview, TcpConnectionItem, UdpEndpointItem } from "../types";
+import type {
+  NetworkCommunications,
+  ProtectionOverview,
+  TcpConnectionItem,
+  UdpEndpointItem,
+} from "../types";
 
 type CommunicationTab = "tcp" | "udp";
 
@@ -93,7 +98,9 @@ export function SecurityPage() {
       ? "atualizar as assinaturas e iniciar uma verificação rápida"
       : "atualizar as assinaturas do Microsoft Defender";
     const accepted = await confirm({
-      title: quickScan ? "Atualizar e verificar com o Defender" : "Atualizar assinaturas do Defender",
+      title: quickScan
+        ? "Atualizar e verificar com o Defender"
+        : "Atualizar assinaturas do Defender",
       description: `Confirma ${verb}?`,
       confirmLabel: "Confirmar",
       cancelLabel: "Cancelar",
@@ -181,7 +188,11 @@ export function SecurityPage() {
               </div>
               <div className="card">
                 <b>Assinaturas</b>
-                <p>{status.signatures_updated ? new Date(status.signatures_updated).toLocaleString() : "Não avaliado"}</p>
+                <p>
+                  {status.signatures_updated
+                    ? new Date(status.signatures_updated).toLocaleString()
+                    : "Não avaliado"}
+                </p>
               </div>
             </div>
             {status.warning && <p className="card-sub">{status.warning}</p>}
@@ -209,7 +220,8 @@ export function SecurityPage() {
         </div>
         {status?.available && status.antivirus_enabled !== true && (
           <p className="card-sub">
-            O Microsoft Defender não está ativo como antivírus. As ações do Defender ficam desabilitadas para respeitar o provedor de segurança configurado.
+            O Microsoft Defender não está ativo como antivírus. As ações do Defender ficam
+            desabilitadas para respeitar o provedor de segurança configurado.
           </p>
         )}
         {message && (
@@ -226,11 +238,14 @@ export function SecurityPage() {
               <Activity size={18} color="#70c9a8" /> Monitor de comunicações
             </h2>
             <p className="card-sub">
-              Conexões e endpoints locais consultados no Windows a cada 5 segundos. Os dados ficam nesta tela.
+              Conexões e endpoints locais consultados no Windows a cada 5 segundos. Os dados ficam
+              nesta tela.
             </p>
           </div>
           <div className="network-live-state">
-            <span className={`status-dot ${networkLoading ? "status-dot-pulse" : "status-dot-good"}`} />
+            <span
+              className={`status-dot ${networkLoading ? "status-dot-pulse" : "status-dot-good"}`}
+            />
             {networkLoading
               ? "Atualizando"
               : `Atualizado ${networkUpdatedAt ? new Date(networkUpdatedAt).toLocaleTimeString() : ""}`}
@@ -318,10 +333,16 @@ export function SecurityPage() {
                         <strong>{connection.process_name}</strong>
                         <small>PID {connection.pid}</small>
                       </td>
-                      <td className="network-endpoint">{endpoint(connection.local_address, connection.local_port)}</td>
-                      <td className="network-endpoint">{endpoint(connection.remote_address, connection.remote_port)}</td>
+                      <td className="network-endpoint">
+                        {endpoint(connection.local_address, connection.local_port)}
+                      </td>
+                      <td className="network-endpoint">
+                        {endpoint(connection.remote_address, connection.remote_port)}
+                      </td>
                       <td>
-                        <span className={`pill ${connection.state === "Established" ? "green" : "muted"}`}>
+                        <span
+                          className={`pill ${connection.state === "Established" ? "green" : "muted"}`}
+                        >
                           {connection.state}
                         </span>
                       </td>
@@ -340,7 +361,9 @@ export function SecurityPage() {
               </table>
             </div>
             <p className="network-monitor-note">
-              Mostra conexões TCP em andamento; listeners e conexões encerradas não aparecem. O endereço remoto é o peer observado pelo Windows e não indica, sozinho, se o tráfego foi permitido por uma regra específica do Firewall.
+              Mostra conexões TCP em andamento; listeners e conexões encerradas não aparecem. O
+              endereço remoto é o peer observado pelo Windows e não indica, sozinho, se o tráfego
+              foi permitido por uma regra específica do Firewall.
             </p>
           </>
         )}
@@ -364,7 +387,9 @@ export function SecurityPage() {
                         <strong>{item.process_name}</strong>
                         <small>PID {item.pid}</small>
                       </td>
-                      <td className="network-endpoint">{endpoint(item.local_address, item.local_port)}</td>
+                      <td className="network-endpoint">
+                        {endpoint(item.local_address, item.local_port)}
+                      </td>
                       <td className="network-unknown">Não exposto nesta consulta</td>
                       <td>
                         <span className="pill muted">Socket local</span>
@@ -384,7 +409,9 @@ export function SecurityPage() {
               </table>
             </div>
             <p className="network-monitor-note">
-              O Windows informa sockets UDP locais por processo, mas esta consulta não revela o destino remoto nem comprova tráfego ativo. Para observar peers UDP em tempo real será necessária uma fonte de eventos de rede adicional.
+              O Windows informa sockets UDP locais por processo, mas esta consulta não revela o
+              destino remoto nem comprova tráfego ativo. Para observar peers UDP em tempo real será
+              necessária uma fonte de eventos de rede adicional.
             </p>
           </>
         )}

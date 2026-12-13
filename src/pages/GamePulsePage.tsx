@@ -14,12 +14,7 @@ import {
   type PerformanceSample,
 } from "../lib/performanceHistory";
 import { api } from "../lib/tauri";
-import type {
-  DashboardSnapshot,
-  DnsBenchmarkResult,
-  SessionReport,
-  TurboProfile,
-} from "../types";
+import type { DashboardSnapshot, DnsBenchmarkResult, SessionReport, TurboProfile } from "../types";
 
 interface GamePulsePageProps {
   snapshot: DashboardSnapshot | null;
@@ -45,9 +40,8 @@ export function GamePulsePage({ snapshot, onRefresh }: GamePulsePageProps) {
   const [newWhitelist, setNewWhitelist] = useState("");
   const [newGame, setNewGame] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [performanceHistory, setPerformanceHistory] = useState<PerformanceSample[]>(
-    loadPerformanceHistory,
-  );
+  const [performanceHistory, setPerformanceHistory] =
+    useState<PerformanceSample[]>(loadPerformanceHistory);
 
   // Update in-memory performance history when a new sample interval has elapsed,
   // avoiding localStorage reads/JSON.parse on every 3s snapshot tick.
@@ -55,7 +49,7 @@ export function GamePulsePage({ snapshot, onRefresh }: GamePulsePageProps) {
     if (!snapshot) return;
     const now = Date.now();
     setPerformanceHistory((prev) => {
-      const lastAt = prev.length > 0 ? prev[prev.length - 1].at : 0;
+      const lastAt = prev[prev.length - 1]?.at ?? 0;
       if (lastAt > 0 && now - lastAt < PERFORMANCE_SAMPLE_INTERVAL_MS) {
         return prev;
       }

@@ -46,11 +46,7 @@ export function LiveProcessesTab({
                 <td>
                   <span
                     className={`pill ${
-                      p.impact_score >= 25
-                        ? "red"
-                        : p.impact_score >= 12
-                          ? "amber"
-                          : "muted"
+                      p.impact_score >= 25 ? "red" : p.impact_score >= 12 ? "amber" : "muted"
                     }`}
                   >
                     {p.impact_score.toFixed(1)}
@@ -61,9 +57,7 @@ export function LiveProcessesTab({
                   {p.containment === "contained" && (
                     <span className="pill green">Contido (E-Cores)</span>
                   )}
-                  {p.containment === "ram_trimmed" && (
-                    <span className="pill amber">RAM Trim</span>
-                  )}
+                  {p.containment === "ram_trimmed" && <span className="pill amber">RAM Trim</span>}
                   {p.containment === "normal" && <span className="pill muted">Normal</span>}
                 </td>
                 <td>

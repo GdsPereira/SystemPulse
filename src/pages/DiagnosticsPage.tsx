@@ -58,7 +58,11 @@ export function DiagnosticsPage() {
 
   const downloadReport = () => {
     if (!reportPreview) return;
-    downloadTextFile("systempulse-diagnostics.json", reportPreview, "application/json;charset=utf-8");
+    downloadTextFile(
+      "systempulse-diagnostics.json",
+      reportPreview,
+      "application/json;charset=utf-8",
+    );
     toast.success("Relatório systempulse-diagnostics.json exportado.");
   };
 
@@ -115,12 +119,22 @@ export function DiagnosticsPage() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <section className="card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
           <div>
             <h2 className="card-title">
               <Activity size={18} color="#38bdf8" /> Diagnóstico do Windows
             </h2>
-            <p className="card-sub">Leituras locais. A saúde física depende do suporte do controlador e do Windows.</p>
+            <p className="card-sub">
+              Leituras locais. A saúde física depende do suporte do controlador e do Windows.
+            </p>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" className="btn" disabled={busy} onClick={() => void refresh()}>
@@ -176,7 +190,13 @@ export function DiagnosticsPage() {
           </div>
           <div className="card">
             <b>Reinicialização pendente</b>
-            <p>{data?.pending_reboot == null ? "Não avaliado" : data.pending_reboot ? "Sim" : "Não detectada"}</p>
+            <p>
+              {data?.pending_reboot == null
+                ? "Não avaliado"
+                : data.pending_reboot
+                  ? "Sim"
+                  : "Não detectada"}
+            </p>
           </div>
           <div className="card">
             <b>Atualização instalada mais recente</b>
@@ -219,14 +239,16 @@ export function DiagnosticsPage() {
           </table>
         ) : (
           <p className="card-sub">
-            Nenhum estado de disco foi retornado pelo provedor de armazenamento. Isso não significa que os discos estejam saudáveis.
+            Nenhum estado de disco foi retornado pelo provedor de armazenamento. Isso não significa
+            que os discos estejam saudáveis.
           </p>
         )}
       </section>
       <section className="card">
         <h3 className="card-title">Eventos de falha do Windows (últimos 90 dias)</h3>
         <p className="card-sub">
-          Eventos BugCheck (1001) e Kernel-Power (41) podem ajudar na investigação; o evento 41 sozinho não confirma uma tela azul.
+          Eventos BugCheck (1001) e Kernel-Power (41) podem ajudar na investigação; o evento 41
+          sozinho não confirma uma tela azul.
         </p>
         {data?.recent_crash_events.length ? (
           <ul style={{ display: "flex", flexDirection: "column", gap: 12, paddingLeft: 20 }}>
@@ -236,22 +258,34 @@ export function DiagnosticsPage() {
                   {event.source} • {event.event_id}
                 </b>
                 <div className="card-sub">
-                  {event.occurred_at ? new Date(event.occurred_at).toLocaleString() : "Horário indisponível"}
+                  {event.occurred_at
+                    ? new Date(event.occurred_at).toLocaleString()
+                    : "Horário indisponível"}
                 </div>
                 <p style={{ margin: "4px 0", overflowWrap: "anywhere" }}>{event.summary}</p>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="card-sub">Nenhum evento relevante encontrado ou o log não está disponível.</p>
+          <p className="card-sub">
+            Nenhum evento relevante encontrado ou o log não está disponível.
+          </p>
         )}
       </section>
       <section className="card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+          }}
+        >
           <div>
             <h3 className="card-title">Fila de impressão</h3>
             <p className="card-sub">
-              A consulta é somente leitura. Limpar uma fila remove os trabalhos escolhidos da impressora.
+              A consulta é somente leitura. Limpar uma fila remove os trabalhos escolhidos da
+              impressora.
             </p>
           </div>
           <button type="button" className="btn" disabled={busy} onClick={() => void loadPrinters()}>
@@ -286,7 +320,9 @@ export function DiagnosticsPage() {
             </button>
           </div>
         ))}
-        {printers.length === 0 && <p className="card-sub">Consulte para ver impressoras instaladas.</p>}
+        {printers.length === 0 && (
+          <p className="card-sub">Consulte para ver impressoras instaladas.</p>
+        )}
       </section>
     </div>
   );

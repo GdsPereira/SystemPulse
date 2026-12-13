@@ -73,27 +73,32 @@ export function UpdatesPage({ isElevated }: UpdatesPageProps) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <section className="card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+          }}
+        >
           <div>
             <h2 className="card-title">
               <RotateCw size={18} color="#38bdf8" /> Atualizações do Windows
             </h2>
             <p className="card-sub">
-              Busca e instalação usam o Windows Update Agent oficial. Instalação individual exige confirmação.
+              Busca e instalação usam o Windows Update Agent oficial. Instalação individual exige
+              confirmação.
             </p>
           </div>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => void search()}
-          >
-            <RefreshCw size={14} /> {busy && busyId === null ? "Consultando..." : "Verificar atualizações"}
+          <button type="button" className="btn" disabled={busy} onClick={() => void search()}>
+            <RefreshCw size={14} />{" "}
+            {busy && busyId === null ? "Consultando..." : "Verificar atualizações"}
           </button>
         </div>
         {!isElevated && (
           <p className="card-sub" style={{ marginTop: 8 }}>
-            Modo Administrador necessário para instalar atualizações diretamente pelo Windows Update Agent.
+            Modo Administrador necessário para instalar atualizações diretamente pelo Windows Update
+            Agent.
           </p>
         )}
         {message && (
@@ -102,7 +107,9 @@ export function UpdatesPage({ isElevated }: UpdatesPageProps) {
           </p>
         )}
         {scanned && items.length === 0 && (
-          <p className="card-sub">Nenhuma atualização aplicável foi encontrada pelo Windows Update.</p>
+          <p className="card-sub">
+            Nenhuma atualização aplicável foi encontrada pelo Windows Update.
+          </p>
         )}
         {items.map((item) => (
           <div

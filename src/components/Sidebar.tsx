@@ -3,18 +3,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Download,
+  Gauge,
   HardDrive,
   LifeBuoy,
   PackageCheck,
+  Power,
   Shield,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   Wrench,
   Zap,
-  Power,
-  Gauge,
-  Download,
 } from "lucide-react";
 import { useState } from "react";
 import type { NavPage, TurboProfile } from "../types";
@@ -73,7 +73,9 @@ export function Sidebar({
   return (
     <aside className={`sidebar ${collapsed ? "sidebar-collapsed" : ""}`}>
       <div className="brand-box">
-        <div className="brand-icon"><Activity size={19} strokeWidth={2.2} /></div>
+        <div className="brand-icon">
+          <Activity size={19} strokeWidth={2.2} />
+        </div>
         {!collapsed && (
           <div className="brand-copy">
             <div className="brand-title">SystemPulse</div>
@@ -83,6 +85,7 @@ export function Sidebar({
       </div>
 
       <button
+        type="button"
         className="sidebar-collapse"
         onClick={() => setCollapsed((value) => !value)}
         aria-label={collapsed ? "Expandir navegação" : "Recolher navegação"}
@@ -99,11 +102,17 @@ export function Sidebar({
             {group.items.map((item) => {
               const Icon = item.icon;
               const active = activePage === item.id;
-              const badge = item.id === "gameboost"
-                ? gameActive ? "ON" : turboProfile === "work_focus" ? "FOCO" : null
-                : null;
+              const badge =
+                item.id === "gameboost"
+                  ? gameActive
+                    ? "ON"
+                    : turboProfile === "work_focus"
+                      ? "FOCO"
+                      : null
+                  : null;
               return (
                 <button
+                  type="button"
                   key={item.id}
                   className={`nav-item ${active ? "active" : ""}`}
                   onClick={() => onSelect(item.id)}
@@ -112,7 +121,11 @@ export function Sidebar({
                 >
                   <Icon size={17} strokeWidth={1.8} />
                   {!collapsed && <span className="nav-label">{item.label}</span>}
-                  {!collapsed && badge && <span className={`nav-badge ${gameActive ? "nav-badge-live" : ""}`}>{badge}</span>}
+                  {!collapsed && badge && (
+                    <span className={`nav-badge ${gameActive ? "nav-badge-live" : ""}`}>
+                      {badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -128,6 +141,7 @@ export function Sidebar({
           </div>
         ) : (
           <button
+            type="button"
             className="btn btn-admin"
             onClick={onElevate}
             title="Reinicia elevado para liberar ações administrativas"
@@ -136,7 +150,11 @@ export function Sidebar({
             {!collapsed && <span>Elevar para Admin</span>}
           </button>
         )}
-        {!collapsed && <div className="sidebar-hint"><HardDrive size={12} /> Fechar no X mantém o app na bandeja</div>}
+        {!collapsed && (
+          <div className="sidebar-hint">
+            <HardDrive size={12} /> Fechar no X mantém o app na bandeja
+          </div>
+        )}
       </div>
     </aside>
   );

@@ -3,19 +3,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Sidebar } from "./components/Sidebar";
 import { useToast } from "./components/ToastProvider";
-import { api } from "./lib/tauri";
 import { PERFORMANCE_SAMPLE_INTERVAL_MS, recordPerformanceSample } from "./lib/performanceHistory";
+import { api } from "./lib/tauri";
 import { CareDashboard } from "./pages/CareDashboard";
 import { CleanerPage } from "./pages/CleanerPage";
-import { DriversPage } from "./pages/DriversPage";
 import { DiagnosticsPage } from "./pages/DiagnosticsPage";
+import { DriversPage } from "./pages/DriversPage";
 import { GamePulsePage } from "./pages/GamePulsePage";
 import { RescueCenterPage } from "./pages/RescueCenterPage";
 import { SecurityPage } from "./pages/SecurityPage";
 import { SoftwarePage } from "./pages/SoftwarePage";
-import { UpdatesPage } from "./pages/UpdatesPage";
 import { ToolboxPage } from "./pages/ToolboxPage";
 import { TunerPage } from "./pages/TunerPage";
+import { UpdatesPage } from "./pages/UpdatesPage";
 import type { DashboardSnapshot, NavPage, OneClickScanReport } from "./types";
 
 function errorMessage(err: unknown): string {
@@ -23,17 +23,61 @@ function errorMessage(err: unknown): string {
 }
 
 const PAGE_META: Record<NavPage, { title: string; description: string; section: string }> = {
-  care: { title: "Visão geral", description: "Acompanhe a saúde do sistema e escolha o próximo cuidado.", section: "Início" },
-  drivers: { title: "Drivers", description: "Confira dispositivos, ofertas do Windows Update e runtimes.", section: "Sistema" },
-  cleaner: { title: "Limpeza", description: "Revise arquivos recuperáveis antes de remover qualquer item.", section: "Sistema" },
-  tuner: { title: "Inicialização e desempenho", description: "Revise aplicativos de inicialização e ajustes reversíveis.", section: "Sistema" },
-  gameboost: { title: "GamePulse Turbo", description: "Acompanhe o perfil ativo e os recursos de desempenho.", section: "GamePulse" },
-  toolbox: { title: "Caixa de ferramentas", description: "Acesse diagnósticos e reparos do Windows.", section: "Ferramentas" },
-  security: { title: "Segurança", description: "Consulte o estado informado pelo Defender e pelo Firewall.", section: "Sistema" },
-  software: { title: "Aplicativos", description: "Consulte atualizações e programas gerenciados pelo winget.", section: "Ferramentas" },
-  diagnostics: { title: "Diagnóstico", description: "Confira armazenamento, reinicialização pendente e eventos recentes.", section: "Sistema" },
-  updates: { title: "Windows Update", description: "Revise atualizações disponíveis antes de instalá-las.", section: "Sistema" },
-  rescue: { title: "Centro de Resgate", description: "Consulte backups, histórico local e opções de reversão.", section: "GamePulse" },
+  care: {
+    title: "Visão geral",
+    description: "Acompanhe a saúde do sistema e escolha o próximo cuidado.",
+    section: "Início",
+  },
+  drivers: {
+    title: "Drivers",
+    description: "Confira dispositivos, ofertas do Windows Update e runtimes.",
+    section: "Sistema",
+  },
+  cleaner: {
+    title: "Limpeza",
+    description: "Revise arquivos recuperáveis antes de remover qualquer item.",
+    section: "Sistema",
+  },
+  tuner: {
+    title: "Inicialização e desempenho",
+    description: "Revise aplicativos de inicialização e ajustes reversíveis.",
+    section: "Sistema",
+  },
+  gameboost: {
+    title: "GamePulse Turbo",
+    description: "Acompanhe o perfil ativo e os recursos de desempenho.",
+    section: "GamePulse",
+  },
+  toolbox: {
+    title: "Caixa de ferramentas",
+    description: "Acesse diagnósticos e reparos do Windows.",
+    section: "Ferramentas",
+  },
+  security: {
+    title: "Segurança",
+    description: "Consulte o estado informado pelo Defender e pelo Firewall.",
+    section: "Sistema",
+  },
+  software: {
+    title: "Aplicativos",
+    description: "Consulte atualizações e programas gerenciados pelo winget.",
+    section: "Ferramentas",
+  },
+  diagnostics: {
+    title: "Diagnóstico",
+    description: "Confira armazenamento, reinicialização pendente e eventos recentes.",
+    section: "Sistema",
+  },
+  updates: {
+    title: "Windows Update",
+    description: "Revise atualizações disponíveis antes de instalá-las.",
+    section: "Sistema",
+  },
+  rescue: {
+    title: "Centro de Resgate",
+    description: "Consulte backups, histórico local e opções de reversão.",
+    section: "GamePulse",
+  },
 };
 
 export default function App() {
@@ -168,7 +212,9 @@ export default function App() {
       <div className="main-column">
         <header className="topbar">
           <div className="page-heading">
-            <div className="eyebrow">{pageMeta.section} <span>/</span> SystemPulse</div>
+            <div className="eyebrow">
+              {pageMeta.section} <span>/</span> SystemPulse
+            </div>
             <h1>{pageMeta.title}</h1>
             <p>{pageMeta.description}</p>
           </div>
@@ -176,8 +222,14 @@ export default function App() {
           <div className="topbar-status">
             {snapshot && (
               <>
-                <div className="live-metric"><span>CPU</span><strong>{snapshot.cpu_total_pct.toFixed(0)}%</strong></div>
-                <div className="live-metric"><span>RAM</span><strong>{snapshot.ram_used_pct.toFixed(0)}%</strong></div>
+                <div className="live-metric">
+                  <span>CPU</span>
+                  <strong>{snapshot.cpu_total_pct.toFixed(0)}%</strong>
+                </div>
+                <div className="live-metric">
+                  <span>RAM</span>
+                  <strong>{snapshot.ram_used_pct.toFixed(0)}%</strong>
+                </div>
                 <span
                   className={`mode-status ${
                     snapshot.mode === "gaming"
@@ -189,7 +241,7 @@ export default function App() {
                 >
                   <span className="mode-dot" />
                   {snapshot.mode === "gaming"
-                    ? snapshot.active_game?.exe_name ?? "GamePulse ativo"
+                    ? (snapshot.active_game?.exe_name ?? "GamePulse ativo")
                     : snapshot.mode === "work_focus"
                       ? "Projeto / Trabalho"
                       : "GamePulse pronto"}

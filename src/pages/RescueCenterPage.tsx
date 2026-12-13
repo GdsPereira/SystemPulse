@@ -1,4 +1,11 @@
-import { ArchiveRestore, LifeBuoy, PlusCircle, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
+import {
+  ArchiveRestore,
+  LifeBuoy,
+  PlusCircle,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useConfirm } from "../components/ConfirmDialog";
 import { useToast } from "../components/ToastProvider";
@@ -192,13 +199,23 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+      <div
+        className="card"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 12,
+        }}
+      >
         <div>
           <h2 className="card-title" style={{ fontSize: 17 }}>
             <LifeBuoy size={18} color="#10b981" /> Centro de Resgate & Rollback Unificado
           </h2>
           <p className="card-sub">
-            Pontos de Restauração, pacotes .INF exportados, backups .reg e snapshot transacional ({overview?.snapshot_path ?? "..."}).
+            Pontos de Restauração, pacotes .INF exportados, backups .reg e snapshot transacional (
+            {overview?.snapshot_path ?? "..."}).
           </p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
@@ -212,7 +229,11 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
             onClick={() => void handleCreateRp()}
           >
             <PlusCircle size={14} />
-            {busyKey === "create-rp" ? "Criando..." : isElevated ? "Criar Ponto de Restauração" : "Ponto (Admin)"}
+            {busyKey === "create-rp"
+              ? "Criando..."
+              : isElevated
+                ? "Criar Ponto de Restauração"
+                : "Ponto (Admin)"}
           </button>
           <button
             type="button"
@@ -220,7 +241,8 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
             disabled={busyKey !== null}
             onClick={() => void handleFullRollback()}
           >
-            <RotateCcw size={14} /> {busyKey === "rollback-runtime" ? "Revertendo..." : "Rollback Runtime"}
+            <RotateCcw size={14} />{" "}
+            {busyKey === "rollback-runtime" ? "Revertendo..." : "Rollback Runtime"}
           </button>
         </div>
       </div>
@@ -228,7 +250,12 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
       {msg && (
         <div className="toast-banner">
           <span>{msg}</span>
-          <button type="button" className="btn" style={{ padding: "3px 8px" }} onClick={() => setMsg(null)}>
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: "3px 8px" }}
+            onClick={() => setMsg(null)}
+          >
             OK
           </button>
         </div>
@@ -236,7 +263,11 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
 
       <section className="card">
         <h3 className="card-title">Manutenção mensal opcional</h3>
-        <p className="card-sub">Executa só a limpeza de temporários desta conta com mais de sete dias. Não instala atualizações, altera ajustes, esvazia a Lixeira ou repara o Windows. A tarefa roda apenas quando sua sessão estiver aberta.</p>
+        <p className="card-sub">
+          Executa só a limpeza de temporários desta conta com mais de sete dias. Não instala
+          atualizações, altera ajustes, esvazia a Lixeira ou repara o Windows. A tarefa roda apenas
+          quando sua sessão estiver aberta.
+        </p>
         <button
           type="button"
           className={monthlyMaintenance ? "btn btn-amber" : "btn btn-primary"}
@@ -253,22 +284,52 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
 
       <section className="card">
         <h3 className="card-title">Histórico de alterações deste aplicativo</h3>
-        <p className="card-sub">Registros locais das ações do SystemPulse. A limpeza de arquivos não pode ser desfeita pelo aplicativo.</p>
-        {history.length === 0 ? <p className="card-sub">Nenhuma alteração registrada ainda.</p> : (
-          <div className="data-table-wrap"><table className="data-table"><thead><tr><th>Quando</th><th>Ação</th><th>Resultado</th><th>Reversão</th></tr></thead><tbody>
-            {history.slice(0, 100).map((entry) => <tr key={entry.id}><td>{new Date(entry.timestamp).toLocaleString()}</td><td>{entry.action}</td><td>{entry.summary}</td><td>{entry.reversible ? entry.rollback_hint ?? "Disponível" : "Sem desfazer automático"}</td></tr>)}
-          </tbody></table></div>
+        <p className="card-sub">
+          Registros locais das ações do SystemPulse. A limpeza de arquivos não pode ser desfeita
+          pelo aplicativo.
+        </p>
+        {history.length === 0 ? (
+          <p className="card-sub">Nenhuma alteração registrada ainda.</p>
+        ) : (
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Quando</th>
+                  <th>Ação</th>
+                  <th>Resultado</th>
+                  <th>Reversão</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.slice(0, 100).map((entry) => (
+                  <tr key={entry.id}>
+                    <td>{new Date(entry.timestamp).toLocaleString()}</td>
+                    <td>{entry.action}</td>
+                    <td>{entry.summary}</td>
+                    <td>
+                      {entry.reversible
+                        ? (entry.rollback_hint ?? "Disponível")
+                        : "Sem desfazer automático"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 
       {/* Backups de Drivers */}
       <div className="card">
         <div className="card-title" style={{ marginBottom: 8 }}>
-          <ArchiveRestore size={16} color="#38bdf8" /> Backups de Drivers Exportados ({overview?.driver_backups.length ?? 0})
+          <ArchiveRestore size={16} color="#38bdf8" /> Backups de Drivers Exportados (
+          {overview?.driver_backups.length ?? 0})
         </div>
         {!overview || overview.driver_backups.length === 0 ? (
           <p className="card-sub">
-            Nenhum backup de driver exportado ainda. Exporte qualquer driver OEM na aba Drivers & Runtimes.
+            Nenhum backup de driver exportado ainda. Exporte qualquer driver OEM na aba Drivers &
+            Runtimes.
           </p>
         ) : (
           <table className="data-table">
@@ -298,7 +359,11 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
                       disabled={!isElevated || busyKey !== null}
                       onClick={() => void handleRestoreDriver(b.id, b.device_name)}
                     >
-                      {!isElevated ? "Admin" : busyKey === `driver:${b.id}` ? "Restaurando..." : "Reinstalar Backup"}
+                      {!isElevated
+                        ? "Admin"
+                        : busyKey === `driver:${b.id}`
+                          ? "Restaurando..."
+                          : "Reinstalar Backup"}
                     </button>
                   </td>
                 </tr>
@@ -311,11 +376,13 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
       {/* Backups de Registro */}
       <div className="card">
         <div className="card-title" style={{ marginBottom: 8 }}>
-          <ShieldCheck size={16} color="#10b981" /> Backups de Registro (.reg) ({overview?.registry_backups.length ?? 0})
+          <ShieldCheck size={16} color="#10b981" /> Backups de Registro (.reg) (
+          {overview?.registry_backups.length ?? 0})
         </div>
         {!overview || overview.registry_backups.length === 0 ? (
           <p className="card-sub">
-            Backups `.reg` são gerados automaticamente antes de limpar entradas órfãs ou alterar chaves do sistema.
+            Backups `.reg` são gerados automaticamente antes de limpar entradas órfãs ou alterar
+            chaves do sistema.
           </p>
         ) : (
           <table className="data-table">
@@ -359,9 +426,13 @@ export function RescueCenterPage({ isElevated, onAfterRollback }: RescueCenterPa
           Pontos de Restauração do Windows ({overview?.restore_points.length ?? 0})
         </div>
         {!isElevated ? (
-          <p className="card-sub">Eleve para Administrador para listar ou criar Pontos de Restauração do Windows.</p>
+          <p className="card-sub">
+            Eleve para Administrador para listar ou criar Pontos de Restauração do Windows.
+          </p>
         ) : !overview || overview.restore_points.length === 0 ? (
-          <p className="card-sub">Nenhum Ponto de Restauração listado ou Proteção do Sistema desativada no Windows.</p>
+          <p className="card-sub">
+            Nenhum Ponto de Restauração listado ou Proteção do Sistema desativada no Windows.
+          </p>
         ) : (
           <table className="data-table">
             <thead>

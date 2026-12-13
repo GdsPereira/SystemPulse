@@ -75,7 +75,7 @@ export function DriversPage({ isElevated }: DriversPageProps) {
   };
 
   const handleInstallSelected = async () => {
-    if (!snap || snap.wua.status !== "ok" || selectedUpdateIds.length === 0 || installing) return;
+    if (snap?.wua.status !== "ok" || selectedUpdateIds.length === 0 || installing) return;
 
     const accepted = await confirm({
       title: "Instalar drivers selecionados?",

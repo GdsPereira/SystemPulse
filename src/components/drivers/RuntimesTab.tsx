@@ -6,11 +6,7 @@ interface RuntimesTabProps {
   onInstallRuntime: (wingetId: string) => void;
 }
 
-export function RuntimesTab({
-  runtimes,
-  installingRuntimeId,
-  onInstallRuntime,
-}: RuntimesTabProps) {
+export function RuntimesTab({ runtimes, installingRuntimeId, onInstallRuntime }: RuntimesTabProps) {
   return (
     <div className="card" role="tabpanel" aria-label="Game Runtimes">
       <table className="data-table">

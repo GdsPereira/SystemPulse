@@ -58,9 +58,7 @@ export function CleanerPage({ isElevated }: CleanerPageProps) {
           .map((c) => c.id);
         return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
       }
-      const adminIds = new Set(
-        preview.categories.filter((c) => c.requires_admin).map((c) => c.id),
-      );
+      const adminIds = new Set(preview.categories.filter((c) => c.requires_admin).map((c) => c.id));
       return prev.filter((id) => !adminIds.has(id));
     });
   }, [isElevated, preview]);
@@ -98,20 +96,31 @@ export function CleanerPage({ isElevated }: CleanerPageProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+      <div
+        className="card"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 12,
+        }}
+      >
         <div>
           <h2 className="card-title" style={{ fontSize: 17 }}>
             <Trash2 size={18} color="#10b981" /> Limpeza Profunda & Registro Seguro
           </h2>
           <p className="card-sub">
-            Pré-visualização obrigatória (dry-run). Cookies, senhas e favoritos de navegadores nunca são tocados.
+            Pré-visualização obrigatória (dry-run). Cookies, senhas e favoritos de navegadores nunca
+            são tocados.
           </p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          <button className="btn" onClick={scan} disabled={scanning || cleaning}>
+          <button type="button" className="btn" onClick={scan} disabled={scanning || cleaning}>
             <RefreshCw size={14} /> {scanning ? "Analisando..." : "Re-escanear"}
           </button>
           <button
+            type="button"
             className="btn btn-primary"
             onClick={handleClean}
             disabled={cleaning || scanning || selected.length === 0}
@@ -126,8 +135,9 @@ export function CleanerPage({ isElevated }: CleanerPageProps) {
         <div className="toast-banner">
           <span>
             <CheckCircle2 size={15} style={{ verticalAlign: "middle", marginRight: 6 }} />
-            Limpeza concluída: <b>{formatBytes(report.bytes_freed)}</b> liberados ({report.files_deleted} arquivos),{" "}
-            <b>{report.registry_removed}</b> chaves órfãs removidas
+            Limpeza concluída: <b>{formatBytes(report.bytes_freed)}</b> liberados (
+            {report.files_deleted} arquivos), <b>{report.registry_removed}</b> chaves órfãs
+            removidas
             {report.reg_backup_id ? ` (Backup .reg: ${report.reg_backup_id})` : ""}.
             {report.files_skipped_locked > 0 && ` ${report.files_skipped_locked} em uso ignorados.`}
           </span>
@@ -162,7 +172,7 @@ export function CleanerPage({ isElevated }: CleanerPageProps) {
                           setSelected((prev) =>
                             e.target.checked
                               ? [...prev, cat.id]
-                              : prev.filter((id) => id !== cat.id)
+                              : prev.filter((id) => id !== cat.id),
                           )
                         }
                       />
@@ -205,7 +215,8 @@ export function CleanerPage({ isElevated }: CleanerPageProps) {
       {preview && preview.registry_findings.length > 0 && (
         <div className="card">
           <div className="card-title" style={{ marginBottom: 8 }}>
-            <AlertCircle size={15} color="#38bdf8" /> Amostra de Entradas Órfãs de Registro ({preview.registry_findings.length})
+            <AlertCircle size={15} color="#38bdf8" /> Amostra de Entradas Órfãs de Registro (
+            {preview.registry_findings.length})
           </div>
           <div style={{ maxHeight: 220, overflowY: "auto" }}>
             <table className="data-table">

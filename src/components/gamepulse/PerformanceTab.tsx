@@ -127,14 +127,18 @@ export function PerformanceTab({
               </svg>
             </div>
             <div className="performance-chart-labels">
-              <span>{new Date(recentSamples[0].at).toLocaleTimeString()}</span>
+              <span>
+                {recentSamples[0] ? new Date(recentSamples[0].at).toLocaleTimeString() : ""}
+              </span>
               <span>Agora</span>
             </div>
             <div className="performance-summary">
               <span>
                 GPU atual{" "}
                 <strong>
-                  {snapshot.gpu.available ? `${snapshot.gpu.utilization_pct.toFixed(0)}%` : "Sem leitura"}
+                  {snapshot.gpu.available
+                    ? `${snapshot.gpu.utilization_pct.toFixed(0)}%`
+                    : "Sem leitura"}
                 </strong>
               </span>
               <span>

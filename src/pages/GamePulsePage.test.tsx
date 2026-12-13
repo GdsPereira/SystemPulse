@@ -114,7 +114,10 @@ function createSnapshot(overrides?: Partial<DashboardSnapshot>): DashboardSnapsh
   };
 }
 
-function renderGamePulsePage(snapshot: DashboardSnapshot | null, onRefresh = vi.fn().mockResolvedValue(undefined)) {
+function renderGamePulsePage(
+  snapshot: DashboardSnapshot | null,
+  onRefresh = vi.fn().mockResolvedValue(undefined),
+) {
   return render(
     <ToastProvider>
       <ConfirmProvider>

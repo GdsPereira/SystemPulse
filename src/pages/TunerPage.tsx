@@ -108,13 +108,23 @@ export function TunerPage({ isElevated }: TunerPageProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+      <div
+        className="card"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 12,
+        }}
+      >
         <div>
           <h2 className="card-title" style={{ fontSize: 17 }}>
             <Zap size={18} color="#f59e0b" /> Acelerar & Boot — Inicialização e Tweaks Reversíveis
           </h2>
           <p className="card-sub">
-            Gerenciador oficial compatível com StartupApproved do Windows (não apaga entradas) + otimizações seguras.
+            Gerenciador oficial compatível com StartupApproved do Windows (não apaga entradas) +
+            otimizações seguras.
           </p>
         </div>
         <button type="button" className="btn" onClick={() => void refresh()} disabled={loading}>
@@ -125,7 +135,12 @@ export function TunerPage({ isElevated }: TunerPageProps) {
       {msg && (
         <div className="toast-banner">
           <span>{msg}</span>
-          <button type="button" className="btn" style={{ padding: "3px 8px" }} onClick={() => setMsg(null)}>
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: "3px 8px" }}
+            onClick={() => setMsg(null)}
+          >
             OK
           </button>
         </div>
@@ -136,7 +151,8 @@ export function TunerPage({ isElevated }: TunerPageProps) {
           <Zap size={16} color="#38bdf8" /> Uso atual e WSL
         </div>
         <div className="card-sub" style={{ marginBottom: 12 }}>
-          Memória disponível: {formatBytes(overview?.performance.available_memory_bytes ?? 0)} de {formatBytes(overview?.performance.total_memory_bytes ?? 0)}.
+          Memória disponível: {formatBytes(overview?.performance.available_memory_bytes ?? 0)} de{" "}
+          {formatBytes(overview?.performance.total_memory_bytes ?? 0)}.
           {overview?.performance.wsl_installed
             ? overview.performance.wsl_running_distros.length > 0
               ? ` WSL ativo: ${overview.performance.wsl_running_distros.join(", ")}.`
@@ -211,7 +227,8 @@ export function TunerPage({ isElevated }: TunerPageProps) {
       {/* Startup Manager */}
       <div className="card">
         <div className="card-title" style={{ marginBottom: 10 }}>
-          <Power size={16} color="#10b981" /> Programas na Inicialização do Windows ({overview?.startup_items.length ?? 0})
+          <Power size={16} color="#10b981" /> Programas na Inicialização do Windows (
+          {overview?.startup_items.length ?? 0})
         </div>
         <div style={{ maxHeight: 380, overflowY: "auto" }}>
           <table className="data-table">
@@ -239,7 +256,15 @@ export function TunerPage({ isElevated }: TunerPageProps) {
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{item.name}</div>
-                      <div className="card-sub" style={{ maxWidth: 420, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <div
+                        className="card-sub"
+                        style={{
+                          maxWidth: 420,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
                         {item.command}
                       </div>
                     </td>
@@ -269,7 +294,13 @@ export function TunerPage({ isElevated }: TunerPageProps) {
                         disabled={locked || busyKey !== null}
                         onClick={() => void toggleStartup(item)}
                       >
-                        {locked ? "Admin" : itemBusy ? "Salvando..." : item.enabled ? "Desativar" : "Reativar"}
+                        {locked
+                          ? "Admin"
+                          : itemBusy
+                            ? "Salvando..."
+                            : item.enabled
+                              ? "Desativar"
+                              : "Reativar"}
                       </button>
                     </td>
                   </tr>

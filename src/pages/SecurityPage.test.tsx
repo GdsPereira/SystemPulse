@@ -6,15 +6,12 @@ import { ToastProvider } from "../components/ToastProvider";
 import type { NetworkCommunications, ProtectionOverview } from "../types";
 import { SecurityPage } from "./SecurityPage";
 
-const {
-  getProtectionOverviewMock,
-  getNetworkCommunicationsMock,
-  runDefenderMaintenanceMock,
-} = vi.hoisted(() => ({
-  getProtectionOverviewMock: vi.fn<() => Promise<ProtectionOverview>>(),
-  getNetworkCommunicationsMock: vi.fn<() => Promise<NetworkCommunications>>(),
-  runDefenderMaintenanceMock: vi.fn<(quickScan: boolean) => Promise<string>>(),
-}));
+const { getProtectionOverviewMock, getNetworkCommunicationsMock, runDefenderMaintenanceMock } =
+  vi.hoisted(() => ({
+    getProtectionOverviewMock: vi.fn<() => Promise<ProtectionOverview>>(),
+    getNetworkCommunicationsMock: vi.fn<() => Promise<NetworkCommunications>>(),
+    runDefenderMaintenanceMock: vi.fn<(quickScan: boolean) => Promise<string>>(),
+  }));
 
 vi.mock("../lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/tauri")>();
@@ -107,7 +104,9 @@ describe("SecurityPage", () => {
 
     renderPage();
 
-    const warnings = await screen.findAllByText("Serviço de segurança indisponível neste ambiente.");
+    const warnings = await screen.findAllByText(
+      "Serviço de segurança indisponível neste ambiente.",
+    );
     expect(warnings).toHaveLength(1);
     expect(screen.getByRole("button", { name: /Atualizar assinaturas/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Atualizar e verificar/i })).toBeDisabled();

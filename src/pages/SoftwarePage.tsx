@@ -22,16 +22,17 @@ function parseWingetTable(raw: string): WingetRow[] | null {
   if (sepIndex <= 0) return null;
 
   const headerLine = lines[sepIndex - 1];
+  if (!headerLine) return null;
   const headers = headerLine
     .trim()
     .split(/\s{2,}/)
     .map((h) => h.trim().toLowerCase());
-  const idIdx = headers.findIndex((h) => h === "id");
+  const idIdx = headers.indexOf("id");
   if (idIdx < 0) return null;
 
   const rows: WingetRow[] = [];
   for (let i = sepIndex + 1; i < lines.length; i += 1) {
-    const line = lines[i].trim();
+    const line = lines[i]?.trim() ?? "";
     if (!line) continue;
     if (/^\d+\s+(upgrade|upgrades|atualiza)/i.test(line)) break;
 
@@ -213,7 +214,12 @@ export function SoftwarePage() {
           <button type="button" className="btn" disabled={busy} onClick={() => void scan()}>
             <RefreshCw size={14} /> {busy ? "Consultando..." : "Verificar atualizações"}
           </button>
-          <button type="button" className="btn" disabled={busy} onClick={() => void loadInstalled()}>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => void loadInstalled()}
+          >
             Listar aplicativos instalados
           </button>
           <button type="button" className="btn" disabled={busy} onClick={() => void exportBackup()}>

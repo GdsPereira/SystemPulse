@@ -6,11 +6,7 @@ interface SessionHistoryTabProps {
   onClearHistory: () => void;
 }
 
-export function SessionHistoryTab({
-  history,
-  busyKey,
-  onClearHistory,
-}: SessionHistoryTabProps) {
+export function SessionHistoryTab({ history, busyKey, onClearHistory }: SessionHistoryTabProps) {
   const clearing = busyKey === "clear-sessions";
 
   return (

@@ -129,7 +129,10 @@ describe("RescueCenterPage", () => {
     rerender(
       <ToastProvider>
         <ConfirmProvider>
-          <RescueCenterPage isElevated={true} onAfterRollback={vi.fn().mockResolvedValue(undefined)} />
+          <RescueCenterPage
+            isElevated={true}
+            onAfterRollback={vi.fn().mockResolvedValue(undefined)}
+          />
         </ConfirmProvider>
       </ToastProvider>,
     );
@@ -180,7 +183,9 @@ describe("RescueCenterPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Restaurar .reg" }));
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     const confirmButtons = screen.getAllByRole("button", { name: "Restaurar .reg" });
-    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+    const confirmButton = confirmButtons[confirmButtons.length - 1];
+    expect(confirmButton).toBeDefined();
+    if (confirmButton) fireEvent.click(confirmButton);
     await waitFor(() => {
       expect(restoreRegistryBackupMock).toHaveBeenCalledWith("reg-1");
     });

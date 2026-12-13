@@ -107,10 +107,10 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
   }, []);
 
   useEffect(() => {
-    if (consoleRef.current) {
+    if (logs.length > 0 && consoleRef.current) {
       consoleRef.current.scrollTop = consoleRef.current.scrollHeight;
     }
-  }, [logs]);
+  }, [logs.length]);
 
   const handleRepair = async (tool: RepairToolId) => {
     if (runningRepair || busyKey !== null) return;
@@ -224,7 +224,8 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
           <Wrench size={18} color="#38bdf8" /> Caixa de Ferramentas — Reparo & Analisador de Disco
         </h2>
         <p className="card-sub">
-          Utilitários nativos de bancada com streaming em tempo real e exclusão segura via Lixeira (nunca permanente).
+          Utilitários nativos de bancada com streaming em tempo real e exclusão segura via Lixeira
+          (nunca permanente).
         </p>
       </div>
 
@@ -263,7 +264,13 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
                   disabled={runningRepair || locked || busyKey !== null}
                   onClick={() => void handleRepair(t.id)}
                 >
-                  {locked ? "Requer Admin" : isThisRunning ? "Executando..." : runningRepair ? "Aguarde..." : "Executar"}
+                  {locked
+                    ? "Requer Admin"
+                    : isThisRunning
+                      ? "Executando..."
+                      : runningRepair
+                        ? "Aguarde..."
+                        : "Executar"}
                 </button>
               </div>
             );
@@ -281,7 +288,15 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
 
       {/* Analisador de Arquivos Grandes */}
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+          }}
+        >
           <div className="card-title">
             <HardDrive size={16} color="#f59e0b" /> Analisador de Arquivos Pesados
           </div>
@@ -306,11 +321,19 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
             />
             <span className="card-sub">MB+</span>
             {scanningDisk ? (
-              <button type="button" className="btn btn-danger" onClick={() => void handleCancelScan()}>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => void handleCancelScan()}
+              >
                 <XCircle size={14} /> Cancelar
               </button>
             ) : (
-              <button type="button" className="btn btn-primary" onClick={() => void handleScanDisk()}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleScanDisk()}
+              >
                 <Search size={14} /> Analisar Espaço
               </button>
             )}
@@ -322,8 +345,9 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
         {diskReport && (
           <>
             <div className="card-sub">
-              Raiz: <b>{diskReport.root_path}</b> • {diskReport.files_scanned.toLocaleString()} arquivos inspecionados • Top{" "}
-              {diskReport.top_files.length} arquivos somam <b>{formatBytes(diskReport.total_large_bytes)}</b>
+              Raiz: <b>{diskReport.root_path}</b> • {diskReport.files_scanned.toLocaleString()}{" "}
+              arquivos inspecionados • Top {diskReport.top_files.length} arquivos somam{" "}
+              <b>{formatBytes(diskReport.total_large_bytes)}</b>
             </div>
             <div style={{ maxHeight: 320, overflowY: "auto" }}>
               <table className="data-table">
@@ -362,7 +386,8 @@ export function ToolboxPage({ isElevated }: ToolboxPageProps) {
                             onClick={() => void handleTrash(f.path)}
                             title="Enviar para a Lixeira"
                           >
-                            <Trash2 size={13} /> {busyKey === `trash:${f.path}` ? "Movendo..." : "Lixeira"}
+                            <Trash2 size={13} />{" "}
+                            {busyKey === `trash:${f.path}` ? "Movendo..." : "Lixeira"}
                           </button>
                         </div>
                       </td>
