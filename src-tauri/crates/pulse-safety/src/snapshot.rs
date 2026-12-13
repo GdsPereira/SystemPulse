@@ -95,6 +95,10 @@ pub struct OriginalProcessState {
     pub exe_name: String,
     pub original_priority: u32,
     pub original_affinity: usize,
+    #[serde(default)]
+    pub creation_time: Option<u64>,
+    #[serde(default)]
+    pub exe_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -129,6 +133,19 @@ pub struct SnapshotManager {
     config_file: PathBuf,
     history_file: PathBuf,
     pub state: SnapshotState,
+}
+
+fn write_file_atomic(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, content)?;
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
 }
 
 impl SnapshotManager {
@@ -170,10 +187,7 @@ impl SnapshotManager {
 
     pub fn persist(&self) {
         if let Ok(json) = serde_json::to_string_pretty(&self.state) {
-            let tmp = self.snapshot_file.with_extension("json.tmp");
-            if fs::write(&tmp, json).is_ok() {
-                let _ = fs::rename(&tmp, &self.snapshot_file);
-            }
+            let _ = write_file_atomic(&self.snapshot_file, json.as_bytes());
         }
     }
 
@@ -181,6 +195,25 @@ impl SnapshotManager {
         &mut self,
         pid: u32,
         exe_name: String,
+        original_priority: u32,
+        original_affinity: usize,
+    ) {
+        self.record_process_original_with_identity(
+            pid,
+            exe_name,
+            None,
+            None,
+            original_priority,
+            original_affinity,
+        );
+    }
+
+    pub fn record_process_original_with_identity(
+        &mut self,
+        pid: u32,
+        exe_name: String,
+        exe_path: Option<String>,
+        creation_time: Option<u64>,
         original_priority: u32,
         original_affinity: usize,
     ) {
@@ -192,6 +225,8 @@ impl SnapshotManager {
                     exe_name,
                     original_priority,
                     original_affinity,
+                    creation_time,
+                    exe_path,
                 },
             );
             self.persist();
@@ -332,7 +367,7 @@ impl SnapshotManager {
 
     pub fn save_config(&self, cfg: &AppConfig) {
         if let Ok(json) = serde_json::to_string_pretty(cfg) {
-            let _ = fs::write(&self.config_file, json);
+            let _ = write_file_atomic(&self.config_file, json.as_bytes());
         }
     }
 
@@ -352,11 +387,129 @@ impl SnapshotManager {
         history.insert(0, report);
         history.truncate(25);
         if let Ok(json) = serde_json::to_string_pretty(&history) {
-            let _ = fs::write(&self.history_file, json);
+            let _ = write_file_atomic(&self.history_file, json.as_bytes());
         }
     }
 
     pub fn clear_history(&self) {
-        let _ = fs::write(&self.history_file, "[]");
+        let _ = write_file_atomic(&self.history_file, b"[]");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "systempulse-snapshot-{tag}-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn sample_report(id: &str) -> SessionReport {
+        SessionReport {
+            id: id.to_string(),
+            game_name: "game.exe".to_string(),
+            started_at: "2026-01-01T00:00:00Z".to_string(),
+            ended_at: "2026-01-01T00:30:00Z".to_string(),
+            duration_secs: 1800,
+            peak_ram_pct: 65.0,
+            avg_ping_ms: Some(18.5),
+            avg_jitter_ms: 1.2,
+            total_contained_actions: 2,
+            top_villains: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn save_config_writes_atomically_without_leaving_tmp_file() {
+        let dir = temp_test_dir("config");
+        let mgr = SnapshotManager::new_at(dir.clone());
+
+        let mut cfg = AppConfig::default();
+        cfg.cpu_threshold_pct = 12.5;
+        cfg.turbo_profile = TurboProfile::WorkFocus;
+        mgr.save_config(&cfg);
+
+        assert!(dir.join("config.json").exists());
+        assert!(!dir.join("config.json.tmp").exists());
+
+        let loaded = mgr.load_config();
+        assert!((loaded.cpu_threshold_pct - 12.5).abs() < f32::EPSILON);
+        assert_eq!(loaded.turbo_profile, TurboProfile::WorkFocus);
+
+        // Overwrite existing config atomically
+        cfg.cpu_threshold_pct = 20.0;
+        mgr.save_config(&cfg);
+        assert!(!dir.join("config.json.tmp").exists());
+        assert!((mgr.load_config().cpu_threshold_pct - 20.0).abs() < f32::EPSILON);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_and_clear_history_write_atomically_and_cap_at_25() {
+        let dir = temp_test_dir("history");
+        let mgr = SnapshotManager::new_at(dir.clone());
+
+        for i in 0..30 {
+            mgr.append_history(sample_report(&format!("sess-{i}")));
+            assert!(!dir.join("history.json.tmp").exists());
+        }
+
+        let history = mgr.load_history();
+        assert_eq!(history.len(), 25);
+        assert_eq!(history[0].id, "sess-29");
+        assert_eq!(history[24].id, "sess-5");
+
+        mgr.clear_history();
+        assert!(!dir.join("history.json.tmp").exists());
+        assert!(mgr.load_history().is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn process_identity_persists_and_deserializes_legacy_snapshots() {
+        let dir = temp_test_dir("proc-identity");
+        {
+            let mut mgr = SnapshotManager::new_at(dir.clone());
+            mgr.record_process_original_with_identity(
+                4242,
+                "updater.exe".to_string(),
+                Some(r"C:\Program Files\App\updater.exe".to_string()),
+                Some(133_500_000_000_000_000),
+                0x20,
+                0x0F,
+            );
+            assert!(!dir.join("snapshot.json.tmp").exists());
+        }
+
+        let reloaded = SnapshotManager::new_at(dir.clone());
+        let entry = reloaded.state.throttled_processes.get(&4242).unwrap();
+        assert_eq!(entry.creation_time, Some(133_500_000_000_000_000));
+        assert_eq!(
+            entry.exe_path.as_deref(),
+            Some(r"C:\Program Files\App\updater.exe")
+        );
+
+        // Legacy JSON without creation_time / exe_path still deserializes cleanly
+        let legacy_json = r#"{
+            "pid": 1234,
+            "exe_name": "old.exe",
+            "original_priority": 32,
+            "original_affinity": 15
+        }"#;
+        let legacy: OriginalProcessState = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.pid, 1234);
+        assert_eq!(legacy.creation_time, None);
+        assert_eq!(legacy.exe_path, None);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

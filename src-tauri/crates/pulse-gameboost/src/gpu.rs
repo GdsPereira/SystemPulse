@@ -2,6 +2,8 @@ use crate::models::GpuTelemetry;
 use pulse_common::{hidden_command, to_wide_null};
 use pulse_safety::snapshot::SnapshotManager;
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -155,7 +157,128 @@ pub fn parse_nvidia_smi_pmon(output: &str) -> HashMap<u32, (f32, f64)> {
     map
 }
 
-pub fn query_gpu_snapshot() -> (GpuTelemetry, HashMap<u32, (f32, f64)>) {
+pub const ACTIVE_DGPU_POLL_INTERVAL: Duration = Duration::from_secs(2);
+pub const IDLE_DGPU_BASE_BACKOFF: Duration = Duration::from_secs(15);
+pub const IDLE_DGPU_MAX_BACKOFF: Duration = Duration::from_secs(120);
+pub const UNAVAILABLE_DGPU_BACKOFF: Duration = Duration::from_secs(300);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DgpuPollContext {
+    pub is_gaming: bool,
+    pub ui_visible: bool,
+}
+
+pub fn idle_backoff_interval(idle_streak: u32, gpu_available: Option<bool>) -> Duration {
+    if gpu_available == Some(false) {
+        return UNAVAILABLE_DGPU_BACKOFF;
+    }
+    let shift = idle_streak.min(4);
+    let secs = IDLE_DGPU_BASE_BACKOFF
+        .as_secs()
+        .saturating_mul(1u64 << shift);
+    Duration::from_secs(secs.min(IDLE_DGPU_MAX_BACKOFF.as_secs()))
+}
+
+pub fn is_dgpu_idle(telemetry: &GpuTelemetry) -> bool {
+    !telemetry.available || (telemetry.utilization_pct < 2.0 && telemetry.gpu_hogs_count == 0)
+}
+
+pub fn should_poll_dgpu(
+    last_poll: Option<Instant>,
+    now: Instant,
+    ctx: DgpuPollContext,
+    idle_streak: u32,
+    gpu_available: Option<bool>,
+) -> bool {
+    let Some(prev) = last_poll else {
+        return true;
+    };
+    let elapsed = now.saturating_duration_since(prev);
+    if ctx.is_gaming {
+        let min_interval = if gpu_available == Some(false) {
+            UNAVAILABLE_DGPU_BACKOFF
+        } else {
+            ACTIVE_DGPU_POLL_INTERVAL
+        };
+        return elapsed >= min_interval;
+    }
+    if !ctx.ui_visible {
+        // Minimized/tray idle: back off exponentially so Optimus dGPU can stay in D3cold.
+        return elapsed >= idle_backoff_interval(idle_streak, gpu_available);
+    }
+    if idle_streak > 0 {
+        elapsed >= idle_backoff_interval(idle_streak.saturating_sub(1), gpu_available)
+    } else {
+        elapsed >= ACTIVE_DGPU_POLL_INTERVAL
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GpuPollGate {
+    pub last_poll: Option<Instant>,
+    pub idle_streak: u32,
+    pub gpu_available: Option<bool>,
+    pub context: DgpuPollContext,
+    pub cached_telemetry: GpuTelemetry,
+    pub cached_procs: HashMap<u32, (f32, f64)>,
+}
+
+impl Default for GpuPollGate {
+    fn default() -> Self {
+        Self {
+            last_poll: None,
+            idle_streak: 0,
+            gpu_available: None,
+            context: DgpuPollContext::default(),
+            cached_telemetry: GpuTelemetry::default(),
+            cached_procs: HashMap::new(),
+        }
+    }
+}
+
+impl GpuPollGate {
+    pub fn should_poll(&self, now: Instant, ctx: DgpuPollContext) -> bool {
+        should_poll_dgpu(self.last_poll, now, ctx, self.idle_streak, self.gpu_available)
+    }
+
+    pub fn record_poll(
+        &mut self,
+        now: Instant,
+        telemetry: GpuTelemetry,
+        procs: HashMap<u32, (f32, f64)>,
+    ) {
+        self.last_poll = Some(now);
+        self.gpu_available = Some(telemetry.available);
+        if is_dgpu_idle(&telemetry) {
+            self.idle_streak = self.idle_streak.saturating_add(1);
+        } else {
+            self.idle_streak = 0;
+        }
+        self.cached_telemetry = telemetry;
+        self.cached_procs = procs;
+    }
+}
+
+static GPU_POLL_GATE: OnceLock<Mutex<GpuPollGate>> = OnceLock::new();
+
+fn poll_gate() -> &'static Mutex<GpuPollGate> {
+    GPU_POLL_GATE.get_or_init(|| Mutex::new(GpuPollGate::default()))
+}
+
+pub fn set_dgpu_poll_context(is_gaming: bool, ui_visible: bool) {
+    if let Ok(mut gate) = poll_gate().lock() {
+        let was_gaming = gate.context.is_gaming;
+        gate.context = DgpuPollContext {
+            is_gaming,
+            ui_visible,
+        };
+        if is_gaming && !was_gaming {
+            gate.idle_streak = 0;
+        }
+    }
+}
+
+fn query_gpu_snapshot_uncached() -> (GpuTelemetry, HashMap<u32, (f32, f64)>) {
     let hags = is_hags_enabled();
     let game_mode = is_windows_game_mode_enabled();
 
@@ -202,6 +325,34 @@ pub fn query_gpu_snapshot() -> (GpuTelemetry, HashMap<u32, (f32, f64)>) {
     }
 
     (telemetry, proc_gpu)
+}
+
+pub fn query_gpu_snapshot_with_context(
+    ctx: DgpuPollContext,
+) -> (GpuTelemetry, HashMap<u32, (f32, f64)>) {
+    let now = Instant::now();
+    if let Ok(gate) = poll_gate().lock() {
+        if !gate.should_poll(now, ctx) {
+            let mut tel = gate.cached_telemetry.clone();
+            tel.hags_enabled = is_hags_enabled();
+            tel.game_mode_enabled = is_windows_game_mode_enabled();
+            return (tel, gate.cached_procs.clone());
+        }
+    }
+
+    let (telemetry, proc_gpu) = query_gpu_snapshot_uncached();
+    if let Ok(mut gate) = poll_gate().lock() {
+        gate.record_poll(Instant::now(), telemetry.clone(), proc_gpu.clone());
+    }
+    (telemetry, proc_gpu)
+}
+
+pub fn query_gpu_snapshot() -> (GpuTelemetry, HashMap<u32, (f32, f64)>) {
+    let ctx = poll_gate()
+        .lock()
+        .map(|g| g.context)
+        .unwrap_or_default();
+    query_gpu_snapshot_with_context(ctx)
 }
 
 fn read_user_gpu_pref_value(hkey: HKEY, exe_wide: &[u16]) -> Option<String> {
@@ -345,7 +496,14 @@ pub fn restore_gpu_preferences(snapshot: &mut SnapshotManager) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_nvidia_smi_gpu_csv, parse_nvidia_smi_pmon};
+    use super::{
+        idle_backoff_interval, parse_nvidia_smi_gpu_csv, parse_nvidia_smi_pmon, should_poll_dgpu,
+        DgpuPollContext, GpuPollGate, ACTIVE_DGPU_POLL_INTERVAL, IDLE_DGPU_BASE_BACKOFF,
+        IDLE_DGPU_MAX_BACKOFF, UNAVAILABLE_DGPU_BACKOFF,
+    };
+    use crate::models::GpuTelemetry;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn parses_real_rtx3050_csv_output() {
@@ -365,5 +523,100 @@ mod tests {
 ";
         let map = parse_nvidia_smi_pmon(out);
         assert_eq!(map.get(&6160), Some(&(5.0, 240.0)));
+    }
+
+    #[test]
+    fn idle_backoff_scales_exponentially_and_caps() {
+        assert_eq!(idle_backoff_interval(0, Some(true)), IDLE_DGPU_BASE_BACKOFF);
+        assert_eq!(idle_backoff_interval(1, Some(true)), Duration::from_secs(30));
+        assert_eq!(idle_backoff_interval(2, Some(true)), Duration::from_secs(60));
+        assert_eq!(idle_backoff_interval(3, Some(true)), IDLE_DGPU_MAX_BACKOFF);
+        assert_eq!(idle_backoff_interval(10, Some(true)), IDLE_DGPU_MAX_BACKOFF);
+        assert_eq!(
+            idle_backoff_interval(0, Some(false)),
+            UNAVAILABLE_DGPU_BACKOFF
+        );
+    }
+
+    #[test]
+    fn should_poll_dgpu_gates_tray_idle_and_allows_gaming() {
+        let t0 = Instant::now();
+        let tray_idle = DgpuPollContext {
+            is_gaming: false,
+            ui_visible: false,
+        };
+        let gaming = DgpuPollContext {
+            is_gaming: true,
+            ui_visible: false,
+        };
+
+        // Initial probe always runs
+        assert!(should_poll_dgpu(None, t0, tray_idle, 0, None));
+
+        // 4.5s later in tray idle: must NOT wake Optimus dGPU
+        assert!(!should_poll_dgpu(
+            Some(t0),
+            t0 + Duration::from_millis(4500),
+            tray_idle,
+            1,
+            Some(true),
+        ));
+
+        // Once 30s backoff elapses for idle_streak == 1, poll is allowed
+        assert!(should_poll_dgpu(
+            Some(t0),
+            t0 + Duration::from_secs(30),
+            tray_idle,
+            1,
+            Some(true),
+        ));
+
+        // In gaming mode, poll is allowed after ACTIVE_DGPU_POLL_INTERVAL (2s)
+        assert!(should_poll_dgpu(
+            Some(t0),
+            t0 + ACTIVE_DGPU_POLL_INTERVAL,
+            gaming,
+            3,
+            Some(true),
+        ));
+
+        // If GPU is unavailable, even gaming mode respects UNAVAILABLE_DGPU_BACKOFF
+        assert!(!should_poll_dgpu(
+            Some(t0),
+            t0 + Duration::from_secs(60),
+            gaming,
+            3,
+            Some(false),
+        ));
+    }
+
+    #[test]
+    fn gpu_poll_gate_tracks_idle_streak_and_resets_on_activity() {
+        let t0 = Instant::now();
+        let tray_idle = DgpuPollContext::default();
+        let mut gate = GpuPollGate::default();
+
+        assert!(gate.should_poll(t0, tray_idle));
+
+        // Record an idle dGPU snapshot
+        let idle_tel = GpuTelemetry {
+            available: true,
+            utilization_pct: 0.0,
+            gpu_hogs_count: 0,
+            ..Default::default()
+        };
+        gate.record_poll(t0, idle_tel, HashMap::new());
+        assert_eq!(gate.idle_streak, 1);
+        assert!(!gate.should_poll(t0 + Duration::from_secs(10), tray_idle));
+
+        // Record an active dGPU snapshot -> streak resets to 0
+        let active_tel = GpuTelemetry {
+            available: true,
+            utilization_pct: 45.0,
+            gpu_hogs_count: 1,
+            ..Default::default()
+        };
+        gate.record_poll(t0 + Duration::from_secs(30), active_tel, HashMap::new());
+        assert_eq!(gate.idle_streak, 0);
     }
 }

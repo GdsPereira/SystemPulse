@@ -1,12 +1,14 @@
 use pulse_common::hidden_command;
 use pulse_safety::snapshot::{OriginalProcessState, SnapshotManager};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::core::PWSTR;
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
-    GetPriorityClass, GetProcessAffinityMask, OpenProcess, ProcessPowerThrottling,
-    SetPriorityClass, SetProcessAffinityMask, SetProcessInformation, BELOW_NORMAL_PRIORITY_CLASS,
-    NORMAL_PRIORITY_CLASS, PROCESS_CREATION_FLAGS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    GetPriorityClass, GetProcessAffinityMask, GetProcessTimes, OpenProcess,
+    ProcessPowerThrottling, QueryFullProcessImageNameW, SetPriorityClass, SetProcessAffinityMask,
+    SetProcessInformation, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+    PROCESS_CREATION_FLAGS, PROCESS_NAME_WIN32, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
 };
@@ -36,6 +38,72 @@ pub fn global_ram_load_pct() -> u32 {
     }
 }
 
+fn filetime_to_u64(ft: FILETIME) -> u64 {
+    ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
+}
+
+unsafe fn query_process_creation_time(handle: HANDLE) -> Option<u64> {
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    if GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user).is_ok() {
+        let raw = filetime_to_u64(creation);
+        if raw != 0 {
+            return Some(raw);
+        }
+    }
+    None
+}
+
+unsafe fn query_process_image_path(handle: HANDLE) -> Option<String> {
+    let mut buf = vec![0u16; 1024];
+    let mut len = buf.len() as u32;
+    if QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+        .is_ok()
+        && len > 0
+    {
+        return Some(String::from_utf16_lossy(&buf[..len as usize]));
+    }
+    None
+}
+
+fn extract_exe_basename(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+pub fn process_identity_matches(
+    recorded: &OriginalProcessState,
+    current_creation_time: Option<u64>,
+    current_exe_path: Option<&str>,
+) -> bool {
+    if let (Some(rec_ct), Some(cur_ct)) = (recorded.creation_time, current_creation_time) {
+        if rec_ct != cur_ct {
+            return false;
+        }
+        if let (Some(rec_path), Some(cur_path)) =
+            (recorded.exe_path.as_deref(), current_exe_path)
+        {
+            return rec_path.eq_ignore_ascii_case(cur_path);
+        }
+        return true;
+    }
+
+    let Some(cur_path) = current_exe_path else {
+        return false;
+    };
+
+    if let Some(rec_path) = recorded.exe_path.as_deref() {
+        return rec_path.eq_ignore_ascii_case(cur_path);
+    }
+
+    if !recorded.exe_name.is_empty() {
+        return extract_exe_basename(cur_path).eq_ignore_ascii_case(&recorded.exe_name);
+    }
+
+    false
+}
+
 pub fn contain_process(
     pid: u32,
     exe_name: &str,
@@ -51,6 +119,9 @@ pub fn contain_process(
         .map_err(|e| format!("Sem permissão para conter PID {pid} ({exe_name}): {e}"))?;
         let _guard = SafeHandle(handle);
 
+        let creation_time = query_process_creation_time(handle);
+        let exe_path = query_process_image_path(handle);
+
         let orig_prio = GetPriorityClass(handle);
         let mut proc_mask: usize = 0;
         let mut sys_mask: usize = 0;
@@ -63,9 +134,11 @@ pub fn contain_process(
             target_affinity
         };
 
-        snapshot.record_process_original(
+        snapshot.record_process_original_with_identity(
             pid,
             exe_name.to_string(),
+            exe_path,
+            creation_time,
             if orig_prio != 0 {
                 orig_prio
             } else {
@@ -110,6 +183,13 @@ pub fn restore_process(pid: u32, orig: &OriginalProcessState) -> Result<(), Stri
         )
         .map_err(|e| format!("Não foi possível abrir PID {pid} para restaurar: {e}"))?;
         let _guard = SafeHandle(handle);
+
+        let current_creation_time = query_process_creation_time(handle);
+        let current_exe_path = query_process_image_path(handle);
+        if !process_identity_matches(orig, current_creation_time, current_exe_path.as_deref()) {
+            // PID was recycled by a different process instance; skip safely.
+            return Ok(());
+        }
 
         let prio = if orig.original_priority != 0 {
             PROCESS_CREATION_FLAGS(orig.original_priority)
@@ -220,5 +300,104 @@ pub fn restore_power_plan(snapshot: &mut SnapshotManager) {
     if let Some(orig) = snapshot.state.original_power_plan_guid.clone() {
         let _ = hidden_command("powercfg").args(["/setactive", &orig]).output();
         snapshot.clear_power_plan();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recorded_state(
+        exe_name: &str,
+        exe_path: Option<&str>,
+        creation_time: Option<u64>,
+    ) -> OriginalProcessState {
+        OriginalProcessState {
+            pid: 4242,
+            exe_name: exe_name.to_string(),
+            original_priority: NORMAL_PRIORITY_CLASS.0,
+            original_affinity: 0x0F,
+            creation_time,
+            exe_path: exe_path.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn matches_when_creation_time_and_path_match() {
+        let rec = recorded_state(
+            "chrome.exe",
+            Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+            Some(133_500_000_000_000_000),
+        );
+        assert!(process_identity_matches(
+            &rec,
+            Some(133_500_000_000_000_000),
+            Some(r"c:\program files\google\chrome\application\chrome.exe"),
+        ));
+    }
+
+    #[test]
+    fn rejects_recycled_pid_with_different_creation_time_even_if_same_exe() {
+        let rec = recorded_state(
+            "chrome.exe",
+            Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+            Some(133_500_000_000_000_000),
+        );
+        assert!(!process_identity_matches(
+            &rec,
+            Some(133_500_000_999_999_999),
+            Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+        ));
+    }
+
+    #[test]
+    fn rejects_mismatched_exe_path_and_missing_live_identity() {
+        let rec = recorded_state(
+            "updater.exe",
+            Some(r"C:\Apps\updater.exe"),
+            Some(133_500_000_000_000_000),
+        );
+        assert!(!process_identity_matches(
+            &rec,
+            Some(133_500_000_000_000_000),
+            Some(r"C:\Windows\System32\svchost.exe"),
+        ));
+        assert!(!process_identity_matches(&rec, None, None));
+    }
+
+    #[test]
+    fn legacy_snapshot_without_creation_time_falls_back_to_exe_name() {
+        let legacy = recorded_state("discord.exe", None, None);
+        assert!(process_identity_matches(
+            &legacy,
+            Some(133_500_000_000_000_000),
+            Some(r"C:\Users\Test\AppData\Local\Discord\Discord.exe"),
+        ));
+        assert!(!process_identity_matches(
+            &legacy,
+            Some(133_500_000_000_000_000),
+            Some(r"C:\Windows\System32\notepad.exe"),
+        ));
+    }
+
+    #[test]
+    fn live_current_process_identity_query_succeeds_and_rejects_mismatch() {
+        let pid = std::process::id();
+        let (ct, path) = unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).unwrap();
+            let _guard = SafeHandle(handle);
+            (
+                query_process_creation_time(handle),
+                query_process_image_path(handle),
+            )
+        };
+        assert!(ct.is_some());
+        assert!(path.is_some());
+
+        let matching = recorded_state("test.exe", path.as_deref(), ct);
+        assert!(process_identity_matches(&matching, ct, path.as_deref()));
+
+        let mismatched = recorded_state("test.exe", path.as_deref(), ct.map(|v| v + 1));
+        assert!(!process_identity_matches(&mismatched, ct, path.as_deref()));
     }
 }

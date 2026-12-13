@@ -402,30 +402,79 @@ pub fn restore_mmcss_tuning(snapshot: &mut SnapshotManager) {
     snapshot.clear_mmcss();
 }
 
-pub fn read_active_dns_servers() -> (Option<String>, Vec<String>) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveDnsInfo {
+    pub interface_alias: String,
+    pub is_dhcp: bool,
+    pub servers: Vec<String>,
+}
+
+pub fn parse_active_dns_output(output: &str) -> Option<ActiveDnsInfo> {
+    let line = output.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let mut parts = line.splitn(3, '|');
+    let alias = parts.next()?.trim();
+    if alias.is_empty() {
+        return None;
+    }
+    let second = parts.next()?;
+    let (dhcp_token, servers_str) = match parts.next() {
+        Some(third) => (Some(second.trim()), third),
+        None => (None, second),
+    };
+    let servers: Vec<String> = servers_str
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let is_dhcp = match dhcp_token.map(|t| t.to_ascii_lowercase()).as_deref() {
+        Some("dhcp" | "true" | "enabled" | "1") => true,
+        Some("static" | "false" | "disabled" | "0") => false,
+        _ => servers.is_empty(),
+    };
+    Some(ActiveDnsInfo {
+        interface_alias: alias.to_string(),
+        is_dhcp,
+        servers,
+    })
+}
+
+pub fn read_active_dns_info() -> Option<ActiveDnsInfo> {
     let script = r#"
 $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1
 if ($route) {
   $alias = $route.InterfaceAlias
   $dns = (Get-DnsClientServerAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses
-  Write-Output "$alias|$($dns -join ',')"
+  $adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -ErrorAction SilentlyContinue
+  $dhcpDns = 'unknown'
+  if ($adapter -and $adapter.InterfaceGuid) {
+    $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($adapter.InterfaceGuid)"
+    $reg = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
+    if ($null -ne $reg) {
+      if ([string]::IsNullOrWhiteSpace($reg.NameServer)) { $dhcpDns = 'dhcp' } else { $dhcpDns = 'static' }
+    }
+  }
+  if ($dhcpDns -eq 'unknown') {
+    $ipif = Get-NetIPInterface -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    if ($ipif -and $ipif.Dhcp -eq 'Enabled') { $dhcpDns = 'dhcp' } else { $dhcpDns = 'static' }
+  }
+  Write-Output "$alias|$dhcpDns|$($dns -join ',')"
 }
 "#;
     if let Ok(out) = hidden_command("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .output()
     {
-        let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if let Some((alias, servers_str)) = txt.split_once('|') {
-            let servers = servers_str
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            return (Some(alias.to_string()), servers);
-        }
+        let txt = String::from_utf8_lossy(&out.stdout);
+        return parse_active_dns_output(&txt);
     }
-    (None, Vec::new())
+    None
+}
+
+pub fn read_active_dns_servers() -> (Option<String>, Vec<String>) {
+    match read_active_dns_info() {
+        Some(info) => (Some(info.interface_alias), info.servers),
+        None => (None, Vec::new()),
+    }
 }
 
 pub fn validate_dns_ip(raw: &str) -> Result<IpAddr, String> {
@@ -449,13 +498,14 @@ pub fn apply_dns_provider(
     let secondary_ip = validate_dns_ip(secondary)?;
 
     require_admin("Aplicar DNS no Adaptador")?;
-    let (iface_opt, current_servers) = read_active_dns_servers();
-    let iface = iface_opt.ok_or_else(|| "Nenhuma interface de rede padrão detectada.".to_string())?;
+    let dns_info = read_active_dns_info()
+        .ok_or_else(|| "Nenhuma interface de rede padrão detectada.".to_string())?;
+    let iface = dns_info.interface_alias;
 
     snapshot.record_dns_if_unset(DnsBackup {
         interface_alias: iface.clone(),
-        was_dhcp: current_servers.is_empty(),
-        servers: current_servers,
+        was_dhcp: dns_info.is_dhcp,
+        servers: dns_info.servers,
     });
 
     const APPLY_DNS_SCRIPT: &str = "Set-DnsClientServerAddress -InterfaceAlias $env:SYSTEMPULSE_DNS_IFACE -ServerAddresses @($env:SYSTEMPULSE_DNS_PRIMARY, $env:SYSTEMPULSE_DNS_SECONDARY) -ErrorAction Stop";
@@ -513,6 +563,21 @@ pub fn restore_dns(snapshot: &mut SnapshotManager) {
     }
 }
 
+pub fn build_netsh_wifi_autoconfig_args(iface: &str, enabled: bool) -> [String; 5] {
+    let clean_iface = iface.trim().trim_matches('"');
+    [
+        "wlan".to_string(),
+        "set".to_string(),
+        "autoconfig".to_string(),
+        if enabled {
+            "enabled=yes".to_string()
+        } else {
+            "enabled=no".to_string()
+        },
+        format!("interface={clean_iface}"),
+    ]
+}
+
 pub fn set_wifi_scan_suppression(enable: bool, snapshot: &mut SnapshotManager) -> Result<(), String> {
     if !enable {
         restore_wifi_scan(snapshot);
@@ -536,14 +601,9 @@ pub fn set_wifi_scan_suppression(enable: bool, snapshot: &mut SnapshotManager) -
         })
         .ok_or_else(|| "Nenhum adaptador Wi-Fi ativo encontrado.".to_string())?;
 
+    let args = build_netsh_wifi_autoconfig_args(&iface, false);
     let res = hidden_command("netsh")
-        .args([
-            "wlan",
-            "set",
-            "autoconfig",
-            "enabled=no",
-            &format!("interface=\"{iface}\""),
-        ])
+        .args(args)
         .output()
         .map_err(|e| format!("Falha ao configurar netsh wlan: {e}"))?;
     if res.status.success() {
@@ -559,22 +619,18 @@ pub fn set_wifi_scan_suppression(enable: bool, snapshot: &mut SnapshotManager) -
 
 pub fn restore_wifi_scan(snapshot: &mut SnapshotManager) {
     if let Some(iface) = snapshot.state.wifi_autoconfig_disabled_iface.clone() {
-        let _ = hidden_command("netsh")
-            .args([
-                "wlan",
-                "set",
-                "autoconfig",
-                "enabled=yes",
-                &format!("interface=\"{iface}\""),
-            ])
-            .output();
+        let args = build_netsh_wifi_autoconfig_args(&iface, true);
+        let _ = hidden_command("netsh").args(args).output();
         snapshot.clear_wifi_autoconfig();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_dns_provider, build_dns_query_packet, compute_jitter, validate_dns_ip};
+    use super::{
+        apply_dns_provider, build_dns_query_packet, build_netsh_wifi_autoconfig_args,
+        compute_jitter, parse_active_dns_output, validate_dns_ip, ActiveDnsInfo,
+    };
     use pulse_safety::snapshot::SnapshotManager;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -658,5 +714,72 @@ mod tests {
             err_non_ip.contains("inválido"),
             "unexpected error: {err_non_ip}"
         );
+    }
+
+    #[test]
+    fn netsh_wifi_autoconfig_args_avoid_embedded_quotes_for_spaced_adapters() {
+        let disable_args = build_netsh_wifi_autoconfig_args("Wi-Fi 2", false);
+        assert_eq!(
+            disable_args,
+            [
+                "wlan",
+                "set",
+                "autoconfig",
+                "enabled=no",
+                "interface=Wi-Fi 2",
+            ]
+        );
+        assert!(!disable_args[4].contains('"'));
+
+        let enable_args = build_netsh_wifi_autoconfig_args("Local Area Connection", true);
+        assert_eq!(
+            enable_args,
+            [
+                "wlan",
+                "set",
+                "autoconfig",
+                "enabled=yes",
+                "interface=Local Area Connection",
+            ]
+        );
+        assert!(!enable_args[4].contains('"'));
+
+        let pre_quoted = build_netsh_wifi_autoconfig_args("\"Wi-Fi 2\"", false);
+        assert_eq!(pre_quoted[4], "interface=Wi-Fi 2");
+    }
+
+    #[test]
+    fn parse_active_dns_output_detects_dhcp_even_when_router_dns_present() {
+        let parsed = parse_active_dns_output("Wi-Fi 2|dhcp|192.168.1.1,192.168.1.2\r\n").unwrap();
+        assert_eq!(
+            parsed,
+            ActiveDnsInfo {
+                interface_alias: "Wi-Fi 2".to_string(),
+                is_dhcp: true,
+                servers: vec!["192.168.1.1".to_string(), "192.168.1.2".to_string()],
+            }
+        );
+
+        let static_parsed =
+            parse_active_dns_output("Local Area Connection|static|1.1.1.1, 1.0.0.1").unwrap();
+        assert_eq!(
+            static_parsed,
+            ActiveDnsInfo {
+                interface_alias: "Local Area Connection".to_string(),
+                is_dhcp: false,
+                servers: vec!["1.1.1.1".to_string(), "1.0.0.1".to_string()],
+            }
+        );
+
+        let dhcp_empty = parse_active_dns_output("Ethernet|dhcp|").unwrap();
+        assert!(dhcp_empty.is_dhcp);
+        assert!(dhcp_empty.servers.is_empty());
+
+        let legacy_non_empty = parse_active_dns_output("Ethernet|8.8.8.8").unwrap();
+        assert!(!legacy_non_empty.is_dhcp);
+        assert_eq!(legacy_non_empty.servers, vec!["8.8.8.8".to_string()]);
+
+        assert!(parse_active_dns_output("").is_none());
+        assert!(parse_active_dns_output("   \n  ").is_none());
     }
 }
