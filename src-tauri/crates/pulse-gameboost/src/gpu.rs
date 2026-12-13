@@ -1,26 +1,14 @@
 use crate::models::GpuTelemetry;
-use pulse_common::{hidden_command, to_wide_null};
+use pulse_common::{hidden_command, to_wide_null, SafeHKey};
 use pulse_safety::snapshot::SnapshotManager;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE,
-    REG_SZ,
+    RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
-
-struct SafeHKey(HKEY);
-impl Drop for SafeHKey {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            unsafe {
-                let _ = RegCloseKey(self.0);
-            }
-        }
-    }
-}
 
 pub fn is_hags_enabled() -> bool {
     let subkey = w!(r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers");

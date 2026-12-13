@@ -1,24 +1,13 @@
-use pulse_common::{expand_env_vars, to_wide_null};
+use pulse_common::{expand_env_vars, to_wide_null, SafeHKey};
 use pulse_safety::reg_backup::RegBackupManager;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteKeyW, RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW,
-    RegQueryValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE,
+    RegDeleteKeyW, RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE,
 };
-
-struct SafeHKey(HKEY);
-impl Drop for SafeHKey {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            unsafe {
-                let _ = RegCloseKey(self.0);
-            }
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

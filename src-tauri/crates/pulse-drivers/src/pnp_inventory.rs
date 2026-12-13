@@ -1,4 +1,4 @@
-use pulse_common::to_wide_null;
+use pulse_common::{to_wide_null, SafeHKey};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use windows::core::PCWSTR;
@@ -10,7 +10,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SETUP_DI_REGISTRY_PROPERTY,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+    RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
 };
 
 struct SafeDevInfo(HDEVINFO);
@@ -19,17 +19,6 @@ impl Drop for SafeDevInfo {
         if !self.0.is_invalid() {
             unsafe {
                 let _ = SetupDiDestroyDeviceInfoList(self.0);
-            }
-        }
-    }
-}
-
-struct SafeHKey(HKEY);
-impl Drop for SafeHKey {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            unsafe {
-                let _ = RegCloseKey(self.0);
             }
         }
     }

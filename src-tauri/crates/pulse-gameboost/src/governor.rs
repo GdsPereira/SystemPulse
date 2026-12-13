@@ -1,7 +1,7 @@
-use pulse_common::hidden_command;
+use pulse_common::{hidden_command, SafeHandle};
 use pulse_safety::snapshot::{OriginalProcessState, SnapshotManager};
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+use windows::Win32::Foundation::{FILETIME, HANDLE};
 use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
@@ -12,17 +12,6 @@ use windows::Win32::System::Threading::{
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
 };
-
-struct SafeHandle(HANDLE);
-impl Drop for SafeHandle {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
-}
 
 pub fn global_ram_load_pct() -> u32 {
     unsafe {

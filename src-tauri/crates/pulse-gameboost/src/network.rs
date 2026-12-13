@@ -1,6 +1,6 @@
 use crate::models::{DnsBenchmarkResult, NetworkTelemetry, PingSample};
 use chrono::Utc;
-use pulse_common::{hidden_command, is_elevated};
+use pulse_common::{hidden_command, is_elevated, SafeHKey};
 use pulse_safety::snapshot::{DnsBackup, MmcssBackup, SnapshotManager};
 use std::collections::VecDeque;
 use std::net::IpAddr;
@@ -10,20 +10,9 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::time::timeout;
 use windows::core::w;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE,
-    KEY_READ, KEY_WRITE, REG_DWORD,
+    RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE,
+    REG_DWORD,
 };
-
-struct SafeHKey(HKEY);
-impl Drop for SafeHKey {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            unsafe {
-                let _ = RegCloseKey(self.0);
-            }
-        }
-    }
-}
 
 pub fn build_dns_query_packet(tx_id: u16) -> [u8; 32] {
     let mut pkt = [0u8; 32];
